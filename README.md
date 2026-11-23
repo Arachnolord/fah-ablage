@@ -1,6 +1,6 @@
 # FAH-Ablage
 
-Dokumentenablage mit **lokaler KI** für das UGREEN-NAS. Dokumente einzeln in den Eingang legen
+Dokumentenablage mit **lokaler KI** – läuft überall, wo Docker installiert ist (NAS, Mini-PC, Server). Dokumente einzeln in den Eingang legen
 (Freigabeordner oder Upload in der Weboberfläche, auch vom Handy) – die App liest sie, erkennt Art,
 Absender, Briefdatum und Titel und legt sie selbst ab:
 
@@ -24,6 +24,14 @@ Nichts verlässt das NAS: Texterkennung (tesseract/ocrmypdf, Deutsch) und Sprach
 <img src="docs/screenshots/6-handy.png" alt="Handy" width="260">
 
 ## Bedienung
+- **Notizen (seit 2.0):** Notiz-Tresor wie in Obsidian – Markdown-Dateien in `Dokumente/Notizen` auf dem NAS
+  (auch im Finder les- und änderbar). Drei Spalten: Dateibaum (Notizen + Dokumente der Ablage nach Art/Absender),
+  Tabs mit Lesen/Bearbeiten (⌘E), rechts Rückverweise, ausgehende Links, Tags, Gliederung. `[[Name]]` verlinkt
+  Notizen, `[[dok:123|…]]` Dokumente der Ablage (Vorschläge nach `[[`), `![[Bild.png]]` bettet Bilder ein
+  (einfügen/hineinziehen → `Anhänge/`), `#tag`, `- [ ]` Aufgaben, `> [!note]` Kästen. Umbenennen/Verschieben zieht
+  alle Links mit. Graph-Ansicht: jede Datei ein Punkt – alle Dokumente der Ablage von Anfang an (als Sterne um ihren Absender), neue kommen von selbst dazu (abschaltbar unter „Ansicht“). Schnell öffnen ⌘O,
+  Suche ⌘⇧F, neue Notiz Alt+N. Speichert automatisch; Änderungen von außen werden übernommen, Konflikte gemeldet.
+  Gelöschtes liegt in `Notizen/.papierkorb`. Als App: im Browser „Zum Home-Bildschirm“ bzw. „Als App installieren“.
 - **Übersicht:** Dateien hineinziehen oder antippen, Kacheln für „in Arbeit“, „abgelegt“, „unsicher“, Import.
 - **Suche:** Volltext, Art, Absender, Zeitraum, Jahr-Schnellwahl, nur unsichere, Papierkorb.
 - **Dokument:** Öffnen/Herunterladen, Art/Absender/Datum/Titel korrigieren → Datei wandert mit,
@@ -38,7 +46,7 @@ Nichts verlässt das NAS: Texterkennung (tesseract/ocrmypdf, Deutsch) und Sprach
 - **Sicherung & Wiederherstellung** (Einstellungen): eine `.tar`-Datei mit Archiv, Datenbank (Arten,
   Absender, Korrekturen, Regeln, Volltext) und Einstellungen – ohne Zugang/Passwort. Wiederherstellen
   nur in eine leere Ablage (frische Installation), nichts wird überschrieben; die 3 neuesten bleiben liegen
-  (`config/sicherungen/`). Zusätzlich sichert die FAH-Sicherung täglich 04:15 (Auftrag „FAH-Ablage“).
+  (`config/sicherungen/`). Seit 2.0 sind die Notizen mit drin (ohne deren Papierkorb). Zusätzlich sichert die FAH-Sicherung täglich 04:15 (Auftrag „FAH-Ablage“).
 
 Abgelegt wird **immer**. „Unsicher“ ist nur eine Markierung (KI knapp, Sonstiges, kaum Text,
 kein Datum, anders als frühere Briefe desselben Absenders, Datei nicht lesbar).
@@ -51,6 +59,7 @@ kein Datum, anders als frühere Briefe desselben Absenders, Datei nicht lesbar).
 | Container | `fah-ablage` (Web + Arbeiter, uid 1000:10), `fah-ablage-ki` (llama.cpp, 2 Kerne, cpu_shares 256) |
 | Netz | `172.16.41.0/24` fest |
 | Eingang / Archiv | `/home/benutzer/Dokumente/Eingang`, `…/Ablage` |
+| Notizen | `NOTIZEN_DIR` = `/home/benutzer/Dokumente/Notizen` (legt `manage.sh` beim Update an) |
 | Import (nur lesend) | `QUELLEN_DIR` = `/home/benutzer`, Voreinstellung `IMPORT_DIR` = `…/Privat` |
 | Daten | `config/` (SQLite, Zugang, Papierkorb, Dubletten), `modelle/qwen3-4b.gguf` (Kopie aus KnowSora) |
 

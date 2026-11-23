@@ -109,9 +109,11 @@ class Worker:
         if not isinstance(quellen, ordnerwahl.Quellen):
             pfade = config.ANZEIGE_PFADE
             quellen = ordnerwahl.Quellen(
-                quellen or config.QUELLEN_DIR, sperr_ordner=(self.eingang, self.archiv, self.daten),
+                quellen or config.QUELLEN_DIR,
+                sperr_ordner=(self.eingang, self.archiv, self.daten, config.NOTIZEN_DIR),
                 sperr_rel=[r for r in (config.relativ_zur_quelle(pfade["eingang"]),
-                                       config.relativ_zur_quelle(pfade["archiv"])) if r],
+                                       config.relativ_zur_quelle(pfade["archiv"]),
+                                       config.relativ_zur_quelle(pfade.get("notizen", ""))) if r],
                 anzeige=pfade["quellen"], sperr_anzeige=(pfade["eingang"], pfade["archiv"]))
         self.quellen = quellen
         self.ki_url = ki_url or config.KI_URL

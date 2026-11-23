@@ -23,6 +23,13 @@
     <span class="kachel-name">abgelegt</span>
     <span class="kachel-info">alle ansehen</span>
   </a>
+  {% if nz %}
+  <a class="kachel" href="/notizen" title="Notizen öffnen">
+    <span class="kachel-zahl">{{ nz.notizen }}</span>
+    <span class="kachel-name">Notizen</span>
+    <span class="kachel-info">{% if nz.zuletzt %}zuletzt: {{ nz.zuletzt[0].name }}{% else %}erste Notiz anlegen{% endif %}{% if nz.links %} · {{ nz.links }} Links{% endif %}</span>
+  </a>
+  {% endif %}
   <a class="kachel" href="/doppelte">
     <span class="kachel-zahl" data-feld="dubletten">{{ zahlen.dubletten }}</span>
     <span class="kachel-name">doppelt</span>

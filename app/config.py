@@ -14,6 +14,8 @@ EINGANG_DIR = Path(os.environ.get("EINGANG_DIR", "/eingang"))
 ARCHIV_DIR = Path(os.environ.get("ARCHIV_DIR", "/archiv"))
 # Wurzel für den Import (nur lesend): der persönliche Ordner auf dem NAS. Gewählt wird darunter in der Oberfläche.
 QUELLEN_DIR = Path(os.environ.get("QUELLEN_DIR", "/quellen"))
+# Notizen (seit 2.0): Markdown-Dateien in einem eigenen Ordner auf dem NAS, auch im Finder les- und änderbar.
+NOTIZEN_DIR = Path(os.environ.get("NOTIZEN_DIR", "/notizen"))
 KI_URL = os.environ.get("KI_URL", "http://fah-ablage-ki:8080")
 # Hostnamen, unter denen die Oberfläche erreichbar sein darf (zusätzlich zu IP-Adressen und localhost).
 # Schützt vor DNS-Rebinding: eine fremde Domain, die auf das NAS zeigt, wird abgewiesen.
@@ -24,6 +26,7 @@ ANZEIGE_PFADE = {
     "eingang": os.environ.get("EINGANG_ANZEIGE", "/home/benutzer/Dokumente/Eingang"),
     "archiv": os.environ.get("ARCHIV_ANZEIGE", "/home/benutzer/Dokumente/Ablage"),
     "quellen": os.environ.get("QUELLEN_ANZEIGE", "/home/benutzer"),
+    "notizen": os.environ.get("NOTIZEN_ANZEIGE", "/home/benutzer/Dokumente/Notizen"),
 }
 # Bis 1.5 gab es nur den festen Altbestand-Ordner – er bleibt die Voreinstellung der Ordnerwahl.
 ALTBESTAND_ANZEIGE = os.environ.get("IMPORT_ANZEIGE", "/home/benutzer/Dokumente/Privat")

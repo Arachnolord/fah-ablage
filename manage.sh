@@ -9,7 +9,7 @@
 #   ./manage.sh start|stop|restart|status|logs
 #
 # Nie angefasst: config/ (Datenbank, Zugang), modelle/, .env, docker-compose.override.yml
-# und natürlich Eingang/Archiv/Altbestand.
+# und natürlich Eingang/Archiv/Altbestand/Notizen.
 #
 # Das ganze Skript steckt in main(): die Shell hat es vollständig gelesen,
 # bevor update die Datei selbst ersetzt.
@@ -97,11 +97,23 @@ vorbereiten() {
         echo "[manage] Import-Ordner wählbar unter: $q"
         setze_wert QUELLEN_DIR "$q"
     fi
+    # Seit 2.0: Notizen-Ordner neben dem Archiv (Dokumente/Notizen), falls .env noch keinen kennt.
+    if [ -z "$(wert NOTIZEN_DIR)" ]; then
+        n="$(dirname "$(wert ARCHIV_DIR)")/Notizen"
+        echo "[manage] Notizen liegen in: $n"
+        setze_wert NOTIZEN_DIR "$n"
+    fi
+    # Notizen nie in Eingang oder Archiv (und umgekehrt) – sonst würden Notizen abgelegt oder Archivdateien verschoben.
+    nz="$(wert NOTIZEN_DIR)"
+    for x in "$(wert EINGANG_DIR)" "$(wert ARCHIV_DIR)"; do
+        case "$nz/" in "$x/"*) echo "[manage] NOTIZEN_DIR ($nz) darf nicht in Eingang oder Archiv liegen."; exit 1 ;; esac
+        case "$x/" in "$nz/"*) echo "[manage] Eingang/Archiv ($x) darf nicht im Notizen-Ordner liegen."; exit 1 ;; esac
+    done
     # Immer aus der Vorlage – eigene Anpassungen gehören in docker-compose.override.yml.
     cp docker-compose.yml.example docker-compose.yml
-    mkdir -p config modelle "$(wert EINGANG_DIR)" "$(wert ARCHIV_DIR)"
+    mkdir -p config modelle "$(wert EINGANG_DIR)" "$(wert ARCHIV_DIR)" "$(wert NOTIZEN_DIR)"
     if [ "$(id -u)" = 0 ]; then
-        chown "$(wert PUID):$(wert PGID)" config "$(wert EINGANG_DIR)" "$(wert ARCHIV_DIR)"
+        chown "$(wert PUID):$(wert PGID)" config "$(wert EINGANG_DIR)" "$(wert ARCHIV_DIR)" "$(wert NOTIZEN_DIR)"
     fi
     if [ ! -s modelle/qwen3-4b.gguf ]; then
         q="$(wert MODELL_QUELLE)"

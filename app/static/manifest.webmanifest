@@ -1,0 +1,14 @@
+{
+  "name": "FAH-Ablage",
+  "short_name": "FAH-Ablage",
+  "description": "Dokumentenablage und Notizen – alles bleibt auf deinem NAS",
+  "lang": "de",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#151816",
+  "theme_color": "#17694d",
+  "icons": [
+    { "src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

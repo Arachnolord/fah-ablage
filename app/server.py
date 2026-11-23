@@ -26,6 +26,8 @@ import auth
 import config
 import extrakt
 import ki
+import notizen
+import notizen_web
 import ordnerwahl
 import sicherung
 import vorschau
@@ -111,10 +113,13 @@ def _datum(s: str) -> date | None:
 
 
 def erstelle_app(db: Db | None = None, worker: Worker | None = None, start_worker: bool = True,
-                 archiv: Path | None = None, eingang: Path | None = None) -> FastAPI:
+                 archiv: Path | None = None, eingang: Path | None = None,
+                 notizen_dir: Path | None = None) -> FastAPI:
     archiv = Path(archiv or config.ARCHIV_DIR)
     eingang = Path(eingang or config.EINGANG_DIR)
+    notizen_dir = Path(notizen_dir or config.NOTIZEN_DIR)
     db = db or Db(config.DB_DATEI)
+    tresor = notizen.Notizen(notizen_dir, config.DATA_DIR / "notizen.sqlite", dokumente_fn=db.alle_abgelegt)
     worker = worker or Worker(db, config.lade_einstellungen)
     db.ordner_nachtragen(config.STANDARD_IMPORT_ORDNER, str(config.QUELLEN_DIR))
 
@@ -157,7 +162,7 @@ def erstelle_app(db: Db | None = None, worker: Worker | None = None, start_worke
         antwort.headers.setdefault("X-Content-Type-Options", "nosniff")
         antwort.headers.setdefault("Referrer-Policy", "same-origin")
         antwort.headers.setdefault("Cache-Control", "no-store")
-        if not pfad.startswith("/datei/"):
+        if not pfad.startswith(("/datei/", "/api/notizen/datei")):   # PDF-Anzeige des Browsers braucht das
             antwort.headers.setdefault("Content-Security-Policy", CSP)
         return antwort
 
@@ -208,9 +213,14 @@ def erstelle_app(db: Db | None = None, worker: Worker | None = None, start_worke
     @app.get("/")
     def uebersicht(request: Request):
         zuletzt, _ = db.suche(limit=12, sortierung="eingang")
+        try:
+            nz_zahlen = tresor.zahlen()
+        except Exception as e:             # Übersicht nie wegen der Notizen verlieren
+            log.warning("notizen zahlen fehler=%s", type(e).__name__)
+            nz_zahlen = None
         return seite(request, "uebersicht.html", zahlen=db.zahlen(),
                      lauf=worker.status(), zuletzt=zuletzt, arten=config.lade_einstellungen()["arten"],
-                     pfade=config.ANZEIGE_PFADE)
+                     pfade=config.ANZEIGE_PFADE, nz=nz_zahlen)
 
     @app.get("/api/status")
     def api_status():
@@ -659,7 +669,8 @@ def erstelle_app(db: Db | None = None, worker: Worker | None = None, start_worke
     @app.post("/sicherung/erstellen")
     def sicherung_erstellen():
         def arbeit():
-            p = sicherung.erstellen(db, archiv, config.DATA_DIR, sicherungen_dir(), config.lade_einstellungen())
+            p = sicherung.erstellen(db, archiv, config.DATA_DIR, sicherungen_dir(), config.lade_einstellungen(),
+                                    notizen=notizen_dir)
             return f"Sicherung erstellt: {p.name}"
         im_hintergrund("erstellen", arbeit)
         return RedirectResponse("/einstellungen#sicherung", status_code=303)
@@ -706,10 +717,16 @@ def erstelle_app(db: Db | None = None, worker: Worker | None = None, start_worke
 
         def arbeit():
             with worker._lock:
-                e = sicherung.wiederherstellen(p, db, archiv, config.DATA_DIR, config.speichere_einstellungen)
+                e = sicherung.wiederherstellen(p, db, archiv, config.DATA_DIR, config.speichere_einstellungen,
+                                               notizen=notizen_dir)
             db.ordner_nachtragen(config.STANDARD_IMPORT_ORDNER, str(config.QUELLEN_DIR))
             worker.titel_vereinheitlichen()
-            return f"Wiederhergestellt: {e['dokumente']} Dokumente, {e['dateien']} Dateien."
+            tresor.aktualisieren(sofort=True)
+            extra = f", {e['notizen']} Notizen-Dateien" if e.get("notizen") else ""
+            if e.get("notizen_uebersprungen"):
+                extra += (f" – {e['notizen_uebersprungen']} Notizen-Dateien NICHT übernommen, "
+                          "weil der Notizen-Ordner nicht leer war")
+            return f"Wiederhergestellt: {e['dokumente']} Dokumente, {e['dateien']} Dateien{extra}."
         im_hintergrund("wiederherstellen", arbeit)
         return RedirectResponse("/einstellungen#sicherung", status_code=303)
 
@@ -805,6 +822,8 @@ def erstelle_app(db: Db | None = None, worker: Worker | None = None, start_worke
                      unsicher=unsicher, lauf=worker.status(), alle=alle,
                      ordner_anzeige=worker.quellen.anzeige_pfad(ordner or ""))
 
+    notizen_web.einbinden(app, seite, db, tresor, config.ANZEIGE_PFADE["notizen"])
+    app.state.notizen = tresor
     return app
 
 

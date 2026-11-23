@@ -10,6 +10,7 @@ Inhalt (normales tar, mit jedem Packprogramm lesbar):
     einstellungen.json   Arten-Liste, Schwelle
     archiv/…             alle abgelegten Dokumente in ihrer Ordnerstruktur
     papierkorb/…         Dokumente im Papierkorb
+    notizen/…            Notizen-Ordner (Markdown + Anhänge, seit 2.0; ohne den Notizen-Papierkorb)
 Zugang (Passwort) und Sitzungsschlüssel sind bewusst NICHT enthalten.
 Wiederhergestellt wird nur in eine leere Ablage – nichts wird überschrieben.
 """
@@ -44,7 +45,24 @@ def _bytes_hinzu(t: tarfile.TarFile, name: str, daten: bytes) -> None:
     t.addfile(info, io.BytesIO(daten))
 
 
-def erstellen(db, archiv: Path, daten: Path, ziel: Path, einstellungen: dict, zeit: str | None = None) -> Path:
+def _sichtbare_dateien(wurzel: Path | None) -> list[Path]:
+    if not wurzel or not Path(wurzel).is_dir():
+        return []
+    wurzel = Path(wurzel)
+    aus = []
+    for ordner, unterordner, namen in os.walk(wurzel):          # Links nicht folgen
+        rel_ordner = PurePosixPath(Path(ordner).relative_to(wurzel).as_posix())
+        unterordner[:] = [u for u in unterordner if not u.startswith(".")
+                          and not (Path(ordner) / u).is_symlink()]
+        for n in namen:
+            p = Path(ordner) / n
+            if not n.startswith(".") and p.is_file() and not p.is_symlink() and not _versteckt(rel_ordner / n):
+                aus.append(p)
+    return sorted(aus)
+
+
+def erstellen(db, archiv: Path, daten: Path, ziel: Path, einstellungen: dict, zeit: str | None = None,
+              notizen: Path | None = None) -> Path:
     archiv, daten, ziel = Path(archiv), Path(daten), Path(ziel)
     ziel.mkdir(parents=True, exist_ok=True)
     zeit = zeit or time.strftime("%Y%m%d-%H%M%S")
@@ -56,8 +74,10 @@ def erstellen(db, archiv: Path, daten: Path, ziel: Path, einstellungen: dict, ze
         dateien = sorted(p for p in archiv.rglob("*")
                          if p.is_file() and not _versteckt(PurePosixPath(p.relative_to(archiv).as_posix())))
         korb = [Path(d["papierkorb_pfad"]) for d in db.papierkorb_alle() if d["papierkorb_pfad"]]
+        notiz_dateien = _sichtbare_dateien(notizen)
         manifest = {"format": FORMAT, "version": VERSION, "erstellt": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                    "dokumente": db.anzahl_dokumente_alle(), "dateien": len(dateien)}
+                    "dokumente": db.anzahl_dokumente_alle(), "dateien": len(dateien),
+                    "notizen": len(notiz_dateien)}
         with tarfile.open(teil, "w", format=tarfile.PAX_FORMAT) as t:
             _bytes_hinzu(t, "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode())
             t.add(db_kopie, "ablage.sqlite", recursive=False)
@@ -67,6 +87,8 @@ def erstellen(db, archiv: Path, daten: Path, ziel: Path, einstellungen: dict, ze
             for p in korb:
                 if p.is_file():
                     t.add(p, "papierkorb/" + p.name, recursive=False)
+            for p in notiz_dateien:
+                t.add(p, "notizen/" + p.relative_to(notizen).as_posix(), recursive=False)
         with open(teil, "rb+") as f:
             os.fsync(f.fileno())
         endgueltig = ziel / name
@@ -104,7 +126,7 @@ def pfad_fuer(ziel: Path, name: str) -> Path | None:
 
 def _plan(t: tarfile.TarFile) -> dict:
     """Alle Einträge prüfen, BEVOR irgendetwas geschrieben wird."""
-    plan = {"archiv": [], "papierkorb": [], "meta": {}}
+    plan = {"archiv": [], "papierkorb": [], "notizen": [], "meta": {}}
     for m in t.getmembers():
         roh = m.name
         rel = PurePosixPath(roh)
@@ -120,6 +142,8 @@ def _plan(t: tarfile.TarFile) -> dict:
             plan["archiv"].append((PurePosixPath(*rel.parts[1:]), m))
         elif rel.parts[0] == "papierkorb" and len(rel.parts) == 2 and not rel.name.startswith("."):
             plan["papierkorb"].append((rel.name, m))
+        elif rel.parts[0] == "notizen" and len(rel.parts) >= 2 and not _versteckt(PurePosixPath(*rel.parts[1:])):
+            plan["notizen"].append((PurePosixPath(*rel.parts[1:]), m))
         else:
             raise SicherungFehler("Die Sicherung enthält unerwartete Einträge.")
     if "manifest.json" not in plan["meta"] or "ablage.sqlite" not in plan["meta"]:
@@ -145,11 +169,13 @@ def _schreiben(t: tarfile.TarFile, m: tarfile.TarInfo, ziel: Path, wurzel: Path)
     os.utime(ziel, (m.mtime, m.mtime))
 
 
-def wiederherstellen(tar_pfad: Path, db, archiv: Path, daten: Path, einstellungen_speichern) -> dict:
+def wiederherstellen(tar_pfad: Path, db, archiv: Path, daten: Path, einstellungen_speichern,
+                     notizen: Path | None = None) -> dict:
     archiv, daten = Path(archiv), Path(daten)
     if not db.ist_leer() or any(p.is_file() and not p.name.startswith(".") for p in archiv.rglob("*")):
         raise SicherungFehler("Wiederherstellen geht nur in eine leere Ablage (frische Installation). "
                               "Es sind schon Dokumente vorhanden.")
+    notizen_leer = not _sichtbare_dateien(notizen)
     try:
         t = tarfile.open(tar_pfad, "r")
     except (tarfile.TarError, OSError):
@@ -187,6 +213,14 @@ def wiederherstellen(tar_pfad: Path, db, archiv: Path, daten: Path, einstellunge
                     z = korb / name
                     _schreiben(t, m, z, korb)
                     geschrieben.append(z)
+                notiz_n = 0
+                if plan["notizen"] and notizen and notizen_leer:   # vorhandene Notizen nie überschreiben
+                    Path(notizen).mkdir(parents=True, exist_ok=True)
+                    for rel, m in plan["notizen"]:
+                        z = Path(notizen) / rel
+                        _schreiben(t, m, z, Path(notizen))
+                        geschrieben.append(z)
+                        notiz_n += 1
                 n = db.uebernehmen(db_tmp, korb)
             except BaseException:
                 for p in geschrieben:          # halbe Wiederherstellung wieder entfernen
@@ -202,4 +236,5 @@ def wiederherstellen(tar_pfad: Path, db, archiv: Path, daten: Path, einstellunge
         finally:
             for endung in ("", "-wal", "-shm", "-journal"):
                 Path(str(db_tmp) + endung).unlink(missing_ok=True)
-    return {"dokumente": n, "dateien": len(geschrieben)}
+    return {"dokumente": n, "dateien": len(geschrieben) - notiz_n, "notizen": notiz_n,
+            "notizen_uebersprungen": len(plan["notizen"]) - notiz_n}

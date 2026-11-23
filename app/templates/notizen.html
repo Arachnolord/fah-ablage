@@ -1,0 +1,44 @@
+{% extends "basis.html" %}
+{% block titel %}Notizen – FAH-Ablage{% endblock %}
+{% block mainklasse %}nz-main{% endblock %}
+{% block kopf %}<link rel="stylesheet" href="/static/notizen.css?v={{ version }}">{% endblock %}
+{% block inhalt %}
+<div class="nz" id="nz" data-bereich="mitte" data-anzeige="{{ anzeige }}">
+  <nav class="nz-umschalter" aria-label="Bereich wählen">
+    <button type="button" data-bereich="links">☰ Dateien</button>
+    <button type="button" data-bereich="mitte">✎ Notiz</button>
+    <button type="button" data-bereich="rechts">⇄ Verweise</button>
+  </nav>
+
+  <aside class="nz-links" aria-label="Dateien und Suche">
+    <div class="nz-werkzeuge">
+      <button type="button" class="nz-wz" data-aktion="neu" title="Neue Notiz (Alt+N)">＋ Notiz</button>
+      <button type="button" class="nz-wz" data-aktion="ordner" title="Neuer Ordner">＋ Ordner</button>
+      <button type="button" class="nz-wz" data-aktion="schnell" title="Schnell öffnen (⌘O / Strg+O)">⌕</button>
+      <button type="button" class="nz-wz" data-aktion="graph" title="Graph-Ansicht: jede Datei ein Punkt">◎ Graph</button>
+    </div>
+    <div class="nz-reiter" role="tablist" aria-label="Linke Leiste">
+      <button type="button" role="tab" id="nz-reiter-dateien" data-reiter="dateien" aria-selected="true" aria-controls="nz-baum">Dateien</button>
+      <button type="button" role="tab" id="nz-reiter-suche" data-reiter="suche" aria-selected="false" aria-controls="nz-suche">Suche</button>
+    </div>
+    <div class="nz-baum" id="nz-baum" role="tabpanel" aria-labelledby="nz-reiter-dateien"></div>
+    <div class="nz-suche" id="nz-suche" role="tabpanel" aria-labelledby="nz-reiter-suche" hidden>
+      <input type="search" id="nz-suchfeld" placeholder="Notizen und Dokumente durchsuchen …" aria-label="Suchbegriff">
+      <p class="hinweis">ⓘ Mehrere Wörter: alle müssen vorkommen. <code>#tag</code> findet Notizen mit diesem Tag.</p>
+      <div id="nz-treffer" aria-live="polite"></div>
+    </div>
+  </aside>
+
+  <section class="nz-mitte" aria-label="Geöffnete Dateien">
+    <div class="nz-tabs" id="nz-tabs" role="tablist" aria-label="Geöffnete Dateien"></div>
+    <div class="nz-ansicht" id="nz-ansicht"></div>
+  </section>
+
+  <aside class="nz-rechts" id="nz-rechts" aria-label="Verweise und Gliederung"></aside>
+</div>
+<div class="nz-menue" id="nz-menue" role="menu" hidden></div>
+<div class="nz-vorschlag" id="nz-vorschlag" role="listbox" hidden></div>
+<dialog class="nz-dialog" id="nz-dialog" aria-label="Schnell öffnen"></dialog>
+<div class="nz-toast" id="nz-toast" role="status" aria-live="polite" hidden></div>
+{% endblock %}
+{% block skripte %}<script src="/static/notizen.js?v={{ version }}"></script>{% endblock %}

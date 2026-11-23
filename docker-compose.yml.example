@@ -22,11 +22,13 @@ services:
       ARCHIV_ANZEIGE: ${ARCHIV_DIR}
       IMPORT_ANZEIGE: ${IMPORT_DIR}
       QUELLEN_ANZEIGE: ${QUELLEN_DIR}
+      NOTIZEN_ANZEIGE: ${NOTIZEN_DIR}
     volumes:
       - ./config:/config
       - ${EINGANG_DIR}:/eingang
       - ${ARCHIV_DIR}:/archiv
       - ${QUELLEN_DIR}:/quellen:ro
+      - ${NOTIZEN_DIR}:/notizen
     cpu_shares: 256
     cpus: 2.0
     mem_limit: 2g
