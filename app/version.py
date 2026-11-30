@@ -2,4 +2,4 @@
 # Erdacht und programmiert von Fabian Hammer.
 # (c) 2026 Fabian Hammer - Alle Rechte vorbehalten. Geistiges Eigentum.
 # ============================================================================
-VERSION = "2.1.1"
+VERSION = "2.2.0"

@@ -435,3 +435,133 @@ def test_quellen_budget_und_abwechselnd(tresor):
     qs = fragen.quellen_suchen("Stromzähler Strom", t, u["db"])
     assert sum(len(q.text) for q in qs) <= fragen.MAX_QUELLEN_ZEICHEN
     assert [q.typ for q in qs][:2] == ["notiz", "dok"] and len({q.nr for q in qs}) == len(qs)
+
+
+# ── 2.2: schneller über den GPU-PC ───────────────────────────────────────────────────────────────────────────────
+
+def test_gpu_adresse_und_rechner():
+    assert fragen.gpu_url_pruefen("") == "" and fragen.gpu_url_pruefen("  ") == ""
+    assert fragen.gpu_url_pruefen("192.168.1.50:8093") == "http://192.168.1.50:8093"
+    assert fragen.gpu_url_pruefen("http://pc.example.com:8093/") == "http://pc.example.com:8093"
+    for schlecht in ("http://pc:8093/v1", "ftp://pc", "http://pc:8093?x=1", "javascript:alert(1)", "http://a b"):
+        assert fragen.gpu_url_pruefen(schlecht) is None, schlecht
+    assert fragen.gpu_rechner({"gpu_ki_url": ""}) is None and fragen.gpu_rechner({}) is None
+    r = fragen.gpu_rechner({"gpu_ki_url": "http://192.168.1.50:8093", "gpu_ki_schluessel": "abc"})
+    assert r.name == "gpu" and r.schluessel == "abc" and r.max_gesamt > fragen.MAX_QUELLEN_ZEICHEN
+    assert "abc" not in repr(r)                      # Schlüssel nie in Logs/Fehlertexten
+
+
+def test_gpu_bekommt_mehr_quellen(tresor):
+    u, t = tresor, tresor["t"]
+    for i in range(6):
+        _schreibe(u, f"Strom {i}.md", "Stromzähler " * 400)
+        _dok(u["db"], u["archiv"], titel=f"Strom Abrechnung {i}", absender=f"Stadtwerke {i}")
+    nas = fragen.quellen_suchen("Stromzähler Strom", t, u["db"])
+    gpu = fragen.quellen_suchen("Stromzähler Strom", t, u["db"], fragen.gpu_rechner({"gpu_ki_url": "http://pc:8093"}))
+    assert sum(len(q.text) for q in nas) <= fragen.MAX_QUELLEN_ZEICHEN
+    assert fragen.MAX_QUELLEN_ZEICHEN < sum(len(q.text) for q in gpu) <= fragen.GPU_GESAMT and len(gpu) > len(nas)
+
+
+def test_antworten_gpu_mit_schluessel():
+    gesehen = {}
+
+    def antwort(request):
+        gesehen["kopf"] = request.headers.get("authorization")
+        gesehen["body"] = _json.loads(request.content)
+        if gesehen["kopf"] != "Bearer richtig":
+            return httpx.Response(401)
+        return httpx.Response(200, text=_sse("Ja [Q1]."), headers={"Content-Type": "text/event-stream"})
+    q = [fragen.Quelle(1, "notiz", "N.md", "N", "", "x")]
+    r = fragen.gpu_rechner({"gpu_ki_url": "http://pc:8093", "gpu_ki_schluessel": "richtig"})
+    assert "".join(fragen.antworten("Wie?", q, r, transport=httpx.MockTransport(antwort))) == "Ja [Q1]."
+    assert gesehen["kopf"] == "Bearer richtig" and gesehen["body"]["max_tokens"] == fragen.GPU_ANTWORT
+    falsch = fragen.gpu_rechner({"gpu_ki_url": "http://pc:8093", "gpu_ki_schluessel": "falsch"})
+    with pytest.raises(fragen.KiAbgelehnt):
+        list(fragen.antworten("Wie?", q, falsch, transport=httpx.MockTransport(antwort)))
+    # das NAS bekommt keinen Schlüssel-Kopf
+    with pytest.raises(fragen.KiAbgelehnt):
+        list(fragen.antworten("Wie?", q, "http://ki", transport=httpx.MockTransport(antwort)))
+    assert gesehen["kopf"] is None and gesehen["body"]["max_tokens"] == fragen.MAX_ANTWORT_TOKEN
+
+
+def test_gpu_bereit_und_pruefen():
+    r = fragen.gpu_rechner({"gpu_ki_url": "http://pc:8093", "gpu_ki_schluessel": "k"})
+
+    def pc(schluessel_ok=True, gesund=200):
+        def f(request):
+            if request.url.path == "/health":
+                return httpx.Response(gesund, json={"status": "ok"})
+            ok = request.headers.get("authorization") == "Bearer k" and schluessel_ok
+            return httpx.Response(200 if ok else 401, json={"data": []})
+        return httpx.MockTransport(f)
+
+    def weg(request):
+        raise httpx.ConnectError("aus")
+    assert fragen.gpu_bereit(r, transport=pc()) is True
+    assert fragen.gpu_bereit(r, transport=httpx.MockTransport(weg)) is False
+    assert fragen.gpu_pruefen(r, transport=pc())[0] is True
+    ok, meldung = fragen.gpu_pruefen(r, transport=pc(schluessel_ok=False))
+    assert not ok and "Schlüssel" in meldung
+    ok, meldung = fragen.gpu_pruefen(r, transport=httpx.MockTransport(weg))
+    assert not ok and "Nicht erreichbar" in meldung
+
+
+def test_web_frage_gpu_und_rueckfall_aufs_nas(web, monkeypatch):
+    c = web["c"]
+    (web["notizen"] / "Nebenkosten.md").write_text("Nachzahlung 2025: 112,30 Euro", encoding="utf-8")
+    e = config.lade_einstellungen()
+    e.update(gpu_ki_url="http://192.168.1.50:8093", gpu_ki_schluessel="k")
+    config.speichere_einstellungen(e)
+    monkeypatch.setattr(fragen, "belegung", fragen.Belegung())
+    monkeypatch.setattr(fragen, "gpu_bereit", lambda r, **kw: True)
+    gefragt = []
+
+    def ki_antwort(frage, quellen, rechner, **kw):
+        gefragt.append(rechner.name)
+        if rechner.name == "gpu" and ausfall[0]:
+            raise ausfall[0]("weg")
+        yield "112,30 Euro [Q1]"
+    ausfall = [None]
+    monkeypatch.setattr(fragen, "antworten", ki_antwort)
+    z = _zeilen(c.post("/api/notizen/frage", json={"frage": "Wie hoch war die Nachzahlung?"}, headers=ORIGIN))
+    assert z[0]["rechner"] == "gpu" and z[-1]["fertig"] and z[-1]["rechner"] == "gpu" and gefragt == ["gpu"]
+    assert 'data-gpu="1"' in c.get("/notizen").text
+    # PC fällt vor dem ersten Wort aus → Hinweis, neue Quellen fürs NAS, Antwort vom NAS
+    for fehler, text in ((ki.KiNichtErreichbar, "antwortet gerade nicht"), (fragen.KiAbgelehnt, "Schlüssel")):
+        gefragt.clear()
+        ausfall[0] = fehler
+        z = _zeilen(c.post("/api/notizen/frage", json={"frage": "Wie hoch war die Nachzahlung?"}, headers=ORIGIN))
+        assert gefragt == ["gpu", "nas"]
+        assert [k for x in z for k in x if k in ("quellen", "wechsel")] == ["quellen", "wechsel", "quellen"]
+        assert text in z[1]["wechsel"] and z[2]["rechner"] == "nas"
+        assert "".join(x.get("t", "") for x in z) == "112,30 Euro [Q1]" and z[-1]["rechner"] == "nas"
+    # PC aus (Probe schlägt fehl) → gleich das NAS, ohne Wechsel-Hinweis
+    gefragt.clear()
+    monkeypatch.setattr(fragen, "gpu_bereit", lambda r, **kw: False)
+    z = _zeilen(c.post("/api/notizen/frage", json={"frage": "Wie hoch war die Nachzahlung?"}, headers=ORIGIN))
+    assert gefragt == ["nas"] and z[0]["rechner"] == "nas" and not any("wechsel" in x for x in z)
+
+
+def test_web_gpu_einstellungen(web, monkeypatch):
+    c = web["c"]
+    assert "Aus – Fragen rechnet die KI auf dem NAS" in c.get("/einstellungen").text
+    assert c.post("/einstellungen/gpu", data={"gpu_url": "http://pc:8093"}).status_code == 403   # fremde Herkunft
+    r = c.post("/einstellungen/gpu", data={"gpu_url": "http://pc:8093/pfad"}, headers=ORIGIN)
+    assert r.status_code == 400 and "ohne Pfad" in r.text
+    r = c.post("/einstellungen/gpu", data={"gpu_url": "192.168.1.50:8093", "gpu_schluessel": "geheim-schluessel"},
+               headers=ORIGIN)
+    assert r.status_code == 303
+    e = config.lade_einstellungen()
+    assert e["gpu_ki_url"] == "http://192.168.1.50:8093" and e["gpu_ki_schluessel"] == "geheim-schluessel"
+    seite = c.get("/einstellungen").text
+    assert "http://192.168.1.50:8093" in seite and "Schlüssel gespeichert" in seite and "geheim-schluessel" not in seite
+    # leerer Schlüssel = behalten
+    c.post("/einstellungen/gpu", data={"gpu_url": "http://192.168.1.51:8093", "gpu_schluessel": ""}, headers=ORIGIN)
+    assert config.lade_einstellungen()["gpu_ki_schluessel"] == "geheim-schluessel"
+    monkeypatch.setattr(fragen, "gpu_pruefen", lambda r, **kw: (True, "Verbunden – Test"))
+    assert "Verbunden – Test" in c.post("/einstellungen/gpu/pruefen", headers=ORIGIN).text
+    # Adresse leer = aus, Schlüssel weg
+    c.post("/einstellungen/gpu", data={"gpu_url": ""}, headers=ORIGIN)
+    e = config.lade_einstellungen()
+    assert e["gpu_ki_url"] == "" and e["gpu_ki_schluessel"] == ""
+    assert 'data-gpu="0"' in c.get("/notizen").text

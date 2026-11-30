@@ -12,9 +12,10 @@ main.nz-main > footer { display: none; }
 
 /* ── Linke Spalte ─────────────────────────────────────────────────────── */
 .nz-links { display: flex; flex-direction: column; min-height: 0; background: var(--karte); border-right: 1px solid var(--linie); }
-.nz-werkzeuge { display: flex; gap: 4px; padding: 8px 8px 4px; flex-wrap: wrap; }
-.nz-wz { background: transparent; color: var(--text); border: 1px solid var(--linie); border-radius: 6px; padding: .28rem .45rem;
-  font-size: .8rem; cursor: pointer; white-space: nowrap; }
+.nz-werkzeuge { display: flex; gap: 3px; padding: 8px 6px 4px; flex-wrap: wrap; }
+/* Fünf Knöpfe in einer Zeile auf 270 px (seit 2.2): Graph und Schnell öffnen nur als Zeichen, Fragen als „✦ KI“ */
+.nz-wz { background: transparent; color: var(--text); border: 1px solid var(--linie); border-radius: 6px; padding: .28rem .4rem;
+  font-size: .8rem; cursor: pointer; white-space: nowrap; min-width: 1.75rem; }
 .nz-wz:hover, .nz-wz:focus-visible { border-color: var(--akzent); color: var(--akzent); }
 .nz-reiter { display: flex; gap: 2px; padding: 4px 8px 0; border-bottom: 1px solid var(--linie); }
 .nz-reiter button { background: none; color: var(--leise); border: 0; border-bottom: 2px solid transparent; border-radius: 0;

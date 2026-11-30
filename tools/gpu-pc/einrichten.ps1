@@ -1,0 +1,127 @@
+﻿# ============================================================================
+# Erdacht und programmiert von Fabian Hammer.
+# (c) 2026 Fabian Hammer - Alle Rechte vorbehalten. Geistiges Eigentum.
+# ============================================================================
+# FAH-Ablage – schnellere „Fragen an die KI“ über einen Windows-PC mit NVIDIA-Grafikkarte (seit 2.2).
+#
+# Richtet auf dem PC einen llama.cpp-Server ein, der dasselbe Sprachmodell wie die KI auf dem NAS rechnet –
+# nur auf der Grafikkarte (Sekunden statt Minuten). Nur das NAS darf ihn erreichen (Windows-Firewall), dazu ein
+# Schlüssel. Nach -SchlafNachSekunden ohne Frage gibt er den Grafikspeicher wieder frei (Spiele, andere Programme);
+# die nächste Frage lädt das Modell in wenigen Sekunden neu.
+#
+# Aufruf in einer PowerShell als Administrator, im Ordner mit diesem Skript:
+#   .\einrichten.ps1 -NasAdresse 192.168.1.20 -Build b12858 -ShaLlama <sha256> -ShaCudart <sha256>
+#   .\einrichten.ps1 -NasAdresse 192.168.1.20            (nur Firewall/Aufgabe neu, Programm bleibt)
+#   .\einrichten.ps1 -Entfernen                          (alles wieder weg: Aufgabe, Firewall-Regel, Ordner)
+# Das Modell (dieselbe .gguf-Datei wie auf dem NAS unter modelle/) vorher nach <Ordner>\modelle\qwen3-4b.gguf legen.
+# Den Schlüssel (<Ordner>\schluessel.txt) in der FAH-Ablage unter Einstellungen → „Schneller über den GPU-PC“ eintragen.
+param(
+  [string]$NasAdresse = "",
+  [int]$Port = 8093,
+  [string]$Ordner = "$env:USERPROFILE\fah-ablage-ki",
+  [string]$Build = "",
+  [string]$ShaLlama = "",
+  [string]$ShaCudart = "",
+  [string]$Cuda = "13.5",
+  [int]$KontextToken = 12288,
+  [int]$SchlafNachSekunden = 180,
+  [switch]$Entfernen
+)
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+$Aufgabe = "FAH-Ablage KI"
+$AufgabenPfad = "\FAH\"
+$Regel = "FAH-Ablage KI"
+$Server = Join-Path $Ordner "bin\llama-server.exe"
+$Modell = Join-Path $Ordner "modelle\qwen3-4b.gguf"
+$Schluessel = Join-Path $Ordner "schluessel.txt"
+
+# Aufgaben über schtasks.exe: Get-/Unregister-ScheduledTask scheitern, sobald im Ordner \FAH\ eine Aufgabe liegt, die
+# PowerShell nicht lesen kann („Das System kann die angegebene Datei nicht finden“).
+function Schtasks([string[]]$a) { $alt = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+  & schtasks.exe @a 2>&1 | Out-Null; $ErrorActionPreference = $alt }
+function Aufgabe-Stoppen {
+  Schtasks @("/End", "/TN", "$AufgabenPfad$Aufgabe")
+  Get-Process llama-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Server } | Stop-Process -Force
+  Start-Sleep -Seconds 1
+}
+
+if ($Entfernen) {
+  Aufgabe-Stoppen
+  Schtasks @("/Delete", "/TN", "$AufgabenPfad$Aufgabe", "/F")
+  Remove-NetFirewallRule -DisplayName $Regel -ErrorAction SilentlyContinue
+  if (Test-Path $Ordner) { Remove-Item -Recurse -Force $Ordner }
+  "Entfernt: Aufgabe, Firewall-Regel und $Ordner."
+  return
+}
+if (-not $NasAdresse) { throw "-NasAdresse fehlt (Adresse des NAS, auf dem die FAH-Ablage läuft)." }
+foreach ($d in @($Ordner, (Join-Path $Ordner "bin"), (Join-Path $Ordner "modelle"))) {
+  New-Item -ItemType Directory -Force -Path $d | Out-Null
+}
+
+# 1. Programm (llama.cpp für Windows mit CUDA) – nur mit geprüfter Prüfsumme
+if ($Build) {
+  if (-not $ShaLlama -or -not $ShaCudart) { throw "Zu -Build gehören -ShaLlama und -ShaCudart (sha256 aus dem GitHub-Release)." }
+  $laden = Join-Path $Ordner "laden"
+  New-Item -ItemType Directory -Force -Path $laden | Out-Null
+  $basis = "https://github.com/ggml-org/llama.cpp/releases/download/$Build"
+  $pakete = @(@{ Name = "llama-$Build-bin-win-cuda-$Cuda-x64.zip"; Sha = $ShaLlama },
+              @{ Name = "cudart-llama-bin-win-cuda-$Cuda-x64.zip"; Sha = $ShaCudart })
+  foreach ($p in $pakete) {
+    $ziel = Join-Path $laden $p.Name
+    if (-not (Test-Path $ziel) -or (Get-FileHash $ziel -Algorithm SHA256).Hash -ne $p.Sha.ToUpper()) {
+      & curl.exe -sS -L --fail -o $ziel "$basis/$($p.Name)"
+      if ($LASTEXITCODE -ne 0) { throw "Download fehlgeschlagen: $($p.Name)" }
+    }
+    $ist = (Get-FileHash $ziel -Algorithm SHA256).Hash
+    if ($ist -ne $p.Sha.ToUpper()) { Remove-Item $ziel; throw "Prüfsumme passt nicht: $($p.Name)" }
+  }
+  Aufgabe-Stoppen
+  $bin = Join-Path $Ordner "bin"
+  Get-ChildItem $bin | Remove-Item -Recurse -Force
+  foreach ($p in $pakete) { Expand-Archive -Path (Join-Path $laden $p.Name) -DestinationPath $bin -Force }
+  Remove-Item -Recurse -Force $laden
+  Set-Content -Path (Join-Path $Ordner "version.txt") -Value "$Build cuda-$Cuda" -Encoding ascii
+}
+if (-not (Test-Path $Server)) { throw "llama-server.exe fehlt – einmal mit -Build … aufrufen." }
+if (-not (Test-Path $Modell)) { throw "Modell fehlt: $Modell (dieselbe Datei wie auf dem NAS unter modelle/qwen3-4b.gguf)." }
+
+# 2. Schlüssel – einmal zufällig, lesbar nur für SYSTEM, Administratoren und diesen Benutzer
+if (-not (Test-Path $Schluessel)) {
+  $b = New-Object byte[] 32
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+  Set-Content -Path $Schluessel -Value (($b | ForEach-Object { $_.ToString("x2") }) -join "") -NoNewline -Encoding ascii
+}
+& icacls.exe $Schluessel /inheritance:r /grant:r "*S-1-5-18:R" "*S-1-5-32-544:F" "$($env:USERNAME):F" | Out-Null
+
+# 3. Firewall: nur das NAS
+Remove-NetFirewallRule -DisplayName $Regel -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName $Regel -Description "FAH-Ablage: Fragen an die KI vom NAS ($NasAdresse)" -Direction Inbound `
+  -Action Allow -Protocol TCP -LocalPort $Port -RemoteAddress $NasAdresse -Program $Server -Profile Any | Out-Null
+
+# 4. Aufgabe: startet mit Windows (vor jeder Anmeldung), unsichtbar, startet nach Absturz neu, ohne Zeitlimit
+$argumente = @(
+  "-m", "`"$Modell`"", "--host", "0.0.0.0", "--port", "$Port",
+  "--ctx-size", "$KontextToken", "--parallel", "1", "--n-gpu-layers", "999", "--flash-attn", "on",
+  "--threads", "4", "--api-key-file", "`"$Schluessel`"", "--sleep-idle-seconds", "$SchlafNachSekunden",
+  "--no-webui", "--no-slots"            # ohne Chat-Oberfläche und ohne /slots (zeigt sonst den letzten Prompt)
+) -join " "
+Aufgabe-Stoppen
+$aktion = New-ScheduledTaskAction -Execute $Server -Argument $argumente -WorkingDirectory $Ordner
+$ausloeser = New-ScheduledTaskTrigger -AtStartup
+$wer = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+$regeln = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 `
+  -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+  -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskPath $AufgabenPfad -TaskName $Aufgabe -Action $aktion -Trigger $ausloeser -Principal $wer `
+  -Settings $regeln -Description "FAH-Ablage: Sprachmodell auf der Grafikkarte für Fragen an die KI" -Force | Out-Null
+Schtasks @("/Run", "/TN", "$AufgabenPfad$Aufgabe")
+
+# 5. Warten, bis er antwortet
+$ok = $false
+for ($i = 0; $i -lt 60; $i++) {
+  try { if ((Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "http://127.0.0.1:$Port/health").StatusCode -eq 200) { $ok = $true; break } } catch { }
+  Start-Sleep -Seconds 1
+}
+if ($ok) { "Bereit: Port $Port, nur von $NasAdresse erreichbar, Grafikspeicher frei nach $SchlafNachSekunden s ohne Frage." }
+else { throw "Der Server meldet sich nicht auf Port $Port – Aufgabenplanung → FAH → $Aufgabe ansehen." }

@@ -3,7 +3,7 @@
 {% block mainklasse %}nz-main{% endblock %}
 {% block kopf %}<link rel="stylesheet" href="/static/notizen.css?v={{ version }}">{% endblock %}
 {% block inhalt %}
-<div class="nz" id="nz" data-bereich="mitte" data-anzeige="{{ anzeige }}">
+<div class="nz" id="nz" data-bereich="mitte" data-anzeige="{{ anzeige }}" data-gpu="{{ 1 if gpu else 0 }}">
   <nav class="nz-umschalter" aria-label="Bereich wählen">
     <button type="button" data-bereich="links">☰ Dateien</button>
     <button type="button" data-bereich="mitte">✎ Notiz</button>
@@ -12,11 +12,11 @@
 
   <aside class="nz-links" aria-label="Dateien und Suche">
     <div class="nz-werkzeuge">
-      <button type="button" class="nz-wz" data-aktion="neu" title="Neue Notiz (Alt+N)">＋ Notiz</button>
-      <button type="button" class="nz-wz" data-aktion="ordner" title="Neuer Ordner">＋ Ordner</button>
-      <button type="button" class="nz-wz" data-aktion="schnell" title="Schnell öffnen (⌘O / Strg+O)">⌕</button>
-      <button type="button" class="nz-wz" data-aktion="graph" title="Graph-Ansicht: jede Datei ein Punkt">◎ Graph</button>
-      <button type="button" class="nz-wz" data-aktion="fragen" title="Fragen an die KI – lokal, über Notizen und Dokumente">✦ Fragen</button>
+      <button type="button" class="nz-wz" data-aktion="neu" title="Neue Notiz (Alt+N)">+ Notiz</button>
+      <button type="button" class="nz-wz" data-aktion="ordner" title="Neuer Ordner">+ Ordner</button>
+      <button type="button" class="nz-wz" data-aktion="schnell" title="Schnell öffnen (⌘O / Strg+O)" aria-label="Schnell öffnen">⌕</button>
+      <button type="button" class="nz-wz" data-aktion="graph" title="Graph-Ansicht: jede Datei ein Punkt" aria-label="Graph">◎</button>
+      <button type="button" class="nz-wz" data-aktion="fragen" title="Fragen an die KI – lokal, über Notizen und Dokumente" aria-label="Fragen an die KI">✦ KI</button>
     </div>
     <div class="nz-reiter" role="tablist" aria-label="Linke Leiste">
       <button type="button" role="tab" id="nz-reiter-dateien" data-reiter="dateien" aria-selected="true" aria-controls="nz-baum">Dateien</button>

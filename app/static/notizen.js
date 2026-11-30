@@ -1200,7 +1200,9 @@
     FRAGEN.liste.slice().reverse().forEach(e => liste.append(eintragBauen(e)));
     const innen = el("div", { klasse: "nz-blatt-innen nz-fragen" },
       el("h1", { text: "Fragen an die KI" }),
-      el("p", { klasse: "hinweis", text: "ⓘ Frag in Alltagssprache. Die KI sucht passende Notizen und Dokumente und antwortet nur daraus – mit Quellen. Sie läuft auf dem NAS, nichts verlässt das Gerät. Eine Antwort dauert dort meist 2–5 Minuten (die KI rechnet auf 2 Kernen), länger, solange Dokumente eingelesen werden." }),
+      el("p", { klasse: "hinweis", text: NZ.dataset.gpu === "1"
+        ? "ⓘ Frag in Alltagssprache. Die KI sucht passende Notizen und Dokumente und antwortet nur daraus – mit Quellen. Sie rechnet auf dem GPU-PC im Heimnetz, meist in unter einer halben Minute. Ist er aus, rechnet die KI auf dem NAS (2–5 Minuten). Nichts geht ins Internet."
+        : "ⓘ Frag in Alltagssprache. Die KI sucht passende Notizen und Dokumente und antwortet nur daraus – mit Quellen. Sie läuft auf dem NAS, nichts verlässt das Gerät. Eine Antwort dauert dort meist 2–5 Minuten (die KI rechnet auf 2 Kernen), länger, solange Dokumente eingelesen werden. Schneller geht es über einen PC mit Grafikkarte (Einstellungen)." }),
       form, liste);
     ANSICHT.append(kopfLeiste("Fragen an die KI"), el("div", { klasse: "nz-blatt" }, innen));
     rechtsZeigen(t);
@@ -1231,13 +1233,16 @@
     if (e.text) antwort.innerHTML = md(mitQuellenLinks(e.text, e.quellen), -1);   // -1: Aufgaben nur ansehen, nicht abhaken
     if (e.laeuft) {
       const s = Math.round((Date.now() - e.start) / 1000);
+      const wer = e.rechner === "gpu" ? "Der GPU-PC" : "Die KI";
       const was = !e.quellen ? "Sucht passende Notizen und Dokumente …"
-        : e.text ? "schreibt …" : `Die KI liest ${e.quellen.length === 1 ? "eine Quelle" : e.quellen.length + " Quellen"} …`;
+        : e.text ? "schreibt …" : `${wer} liest ${e.quellen.length === 1 ? "eine Quelle" : e.quellen.length + " Quellen"} …`;
+      if (e.wechsel) antwort.append(el("p", { klasse: "hinweis", text: "ⓘ " + e.wechsel }));
       antwort.append(el("p", { klasse: "leer nz-frage-status", text: `${was} (${s} s)` }));
     } else if (e.fehler) {
       antwort.append(el("div", { klasse: "meldung fehler", text: e.fehler }));
-    } else if (e.sekunden) {
-      antwort.append(el("p", { klasse: "leer nz-frage-status", text: `Antwort der lokalen KI nach ${e.sekunden} s` }));
+    } else if (e.sekunden !== undefined) {
+      antwort.append(el("p", { klasse: "leer nz-frage-status",
+        text: `Antwort ${e.rechner === "gpu" ? "vom GPU-PC" : "der KI auf dem NAS"} nach ${e.sekunden} s` }));
     }
     quellen.textContent = "";
     if (e.quellen && e.quellen.length) {
@@ -1278,9 +1283,11 @@
           let d;
           try { d = JSON.parse(z); } catch (x) { continue; }
           if (d.quellen) e.quellen = d.quellen;
+          if (d.rechner) e.rechner = d.rechner;
+          if (d.wechsel) { e.wechsel = d.wechsel; e.quellen = null; }   // neue, kürzere Quellen fürs NAS folgen
           if (d.t) e.text += d.t;
           if (d.fehler) e.fehler = d.fehler;
-          if (d.fertig) e.sekunden = d.sekunden || 0;
+          if (d.fertig && d.sekunden !== undefined) e.sekunden = d.sekunden;
           eintragFuellen(e);
         }
       }

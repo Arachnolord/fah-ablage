@@ -75,6 +75,30 @@
   <p class="hinweis">ⓘ Schickt alle noch unsicheren Dokumente erneut durch beide Schritte – sinnvoll, nachdem du Arten oder Hinweise für die KI geändert hast. Etwa eine Minute pro Dokument, neue Uploads haben Vorrang.</p>
 </section>
 
+<section class="karte" id="gpu">
+  <h2>Fragen an die KI – schneller über den GPU-PC</h2>
+  {% if gpu_meldung %}<div class="meldung {{ 'ok' if gpu_meldung[0] else 'fehler' }}">{{ gpu_meldung[1] }}</div>{% endif %}
+  <p>{% if e.gpu_ki_url %}Eingetragen: <code>{{ e.gpu_ki_url }}</code>{% if e.gpu_ki_schluessel %}, Schlüssel gespeichert{% else %}, <strong>ohne Schlüssel</strong>{% endif %}.{% else %}Aus – Fragen rechnet die KI auf dem NAS.{% endif %}</p>
+  <form method="post" action="/einstellungen/gpu" class="formular">
+    <label>Adresse des GPU-PCs
+      <input type="text" name="gpu_url" value="{{ e.gpu_ki_url }}" placeholder="http://192.168.1.50:8093" autocomplete="off" spellcheck="false">
+    </label>
+    <p class="hinweis">ⓘ Leer lassen = aus. Auf dem PC läuft dafür ein eigener KI-Dienst mit demselben Sprachmodell wie hier, nur auf der Grafikkarte: Eine Antwort kommt dann meist in unter einer halben Minute statt in 2–5 Minuten. Eingerichtet wird er mit <code>tools/gpu-pc/einrichten.ps1</code> aus der Release-ZIP.</p>
+    <label>Schlüssel
+      <input type="password" name="gpu_schluessel" value="" placeholder="{{ 'gespeichert – leer lassen, um ihn zu behalten' if e.gpu_ki_schluessel else 'Inhalt von schluessel.txt auf dem PC' }}" autocomplete="off">
+    </label>
+    <p class="hinweis">ⓘ Steht auf dem PC in der Datei <code>schluessel.txt</code> im Ordner des Dienstes. Ohne den richtigen Schlüssel antwortet der PC nicht.</p>
+    <button type="submit">Speichern</button>
+  </form>
+  {% if e.gpu_ki_url %}
+  <form method="post" action="/einstellungen/gpu/pruefen">
+    <button class="knopf zweit" type="submit">Verbindung prüfen</button>
+  </form>
+  <p class="hinweis">ⓘ Fragt den PC, ob er an ist und den Schlüssel annimmt. Vor jeder Frage prüft die App das selbst: Ist der PC aus oder antwortet er nicht, rechnet wie bisher die KI auf dem NAS.</p>
+  {% endif %}
+  <p class="hinweis">ⓘ Für eine Frage gehen die gefundenen Ausschnitte aus Notizen und Dokumenten im Heimnetz an den PC – nicht ins Internet. Der PC speichert nichts davon und gibt den Grafikspeicher 3 Minuten nach der letzten Frage wieder frei (für Spiele und andere Programme).</p>
+</section>
+
 <section class="karte" id="sicherung">
   <h2>Sicherung & Wiederherstellung</h2>
   {% if sich.laeuft %}<div class="meldung achtung">{{ 'Sicherung wird erstellt …' if sich.art == 'erstellen' else 'Wird wiederhergestellt …' }} Seite in ein paar Minuten neu laden.</div>

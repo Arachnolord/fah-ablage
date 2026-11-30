@@ -25,6 +25,7 @@ import ablage
 import auth
 import config
 import extrakt
+import fragen
 import ki
 import notizen
 import notizen_web
@@ -593,12 +594,43 @@ def erstelle_app(db: Db | None = None, worker: Worker | None = None, start_worke
                 + (" Datei" if n == 1 and ganz else " Dateien"),
                 "kopien": db.anzahl_import(ordner)}
 
-    @app.get("/einstellungen")
-    def einstellungen(request: Request):
-        return seite(request, "einstellungen.html", e=config.lade_einstellungen(), pfade=config.ANZEIGE_PFADE,
+    def einstellungen_seite(request: Request, status: int = 200, **extra):
+        return seite(request, "einstellungen.html", status, e=config.lade_einstellungen(), pfade=config.ANZEIGE_PFADE,
                      sicherungen=sicherung.liste(sicherungen_dir()), sich=dict(sich), leer=db.ist_leer(),
                      regeln=db.regeln_liste(), lauf=worker.status(), schwellen=SCHWELLEN_TEXT,
-                     imp=import_lage(), gespeichert=request.query_params.get("gespeichert"))
+                     imp=import_lage(), gespeichert=request.query_params.get("gespeichert"), **extra)
+
+    @app.get("/einstellungen")
+    def einstellungen(request: Request):
+        gpu = {"gespeichert": (True, "Gespeichert.")} if request.query_params.get("gpu") == "gespeichert" else {}
+        return einstellungen_seite(request, gpu_meldung=gpu.get("gespeichert"))
+
+    @app.post("/einstellungen/gpu")
+    def gpu_speichern(request: Request, gpu_url: str = Form(""), gpu_schluessel: str = Form("")):
+        """Schneller über den GPU-PC (2.2): Adresse leer = aus (Schlüssel wird mit gelöscht)."""
+        url = fragen.gpu_url_pruefen(gpu_url)
+        if url is None:
+            return einstellungen_seite(request, 400, gpu_meldung=(False, "Die Adresse muss so aussehen: "
+                                       "http://192.168.1.50:8093 – Rechner und Port, ohne Pfad."))
+        neu = gpu_schluessel.strip()
+        if neu and (len(neu) > 200 or not re.fullmatch(r"[\x21-\x7e]+", neu)):
+            return einstellungen_seite(request, 400, gpu_meldung=(False, "Der Schlüssel darf nur Buchstaben, Ziffern "
+                                       "und Satzzeichen enthalten (ohne Leerzeichen), höchstens 200 Zeichen."))
+        e = config.lade_einstellungen()
+        e["gpu_ki_url"] = url
+        if not url:
+            e["gpu_ki_schluessel"] = ""
+        elif neu:
+            e["gpu_ki_schluessel"] = neu
+        config.speichere_einstellungen(e)
+        return RedirectResponse("/einstellungen?gpu=gespeichert#gpu", status_code=303)
+
+    @app.post("/einstellungen/gpu/pruefen")
+    def gpu_pruefen(request: Request):
+        r = fragen.gpu_rechner(config.lade_einstellungen())
+        if r is None:
+            return einstellungen_seite(request, gpu_meldung=(False, "Noch keine Adresse eingetragen."))
+        return einstellungen_seite(request, gpu_meldung=fragen.gpu_pruefen(r))
 
     @app.post("/einstellungen")
     def einstellungen_speichern(unsicher_schwelle: float = Form(0.75)):

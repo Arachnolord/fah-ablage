@@ -2,11 +2,15 @@
 # Erdacht und programmiert von Fabian Hammer.
 # (c) 2026 Fabian Hammer - Alle Rechte vorbehalten. Geistiges Eigentum.
 # ============================================================================
-"""KI-Fragen an Notizen und Dokumente (seit 2.1) – nur mit der lokalen KI, nichts verlässt das NAS.
+"""KI-Fragen an Notizen und Dokumente (seit 2.1) – nur mit lokaler KI, nichts geht ins Internet.
 
 Ablauf: Stichwörter aus der Frage → Volltextsuche (ein Treffer genügt, sortiert nach Rang) in den Notizen und in
 der Ablage → die passendsten Stellen als nummerierte Quellen [Q1] … an das Sprachmodell → die Antwort kommt
 Stück für Stück zurück und verweist auf die Quellen.
+
+Gerechnet wird auf dem NAS (2 Kerne, Minuten) oder – seit 2.2, wenn in den Einstellungen eingetragen und erreichbar –
+auf einem PC mit Grafikkarte im Heimnetz (Sekunden). Der PC bekommt mehr und längere Quellen, weil er sie in
+Sekunden liest; antwortet er nicht, rechnet wie bisher das NAS.
 
 Logs nur Zahlen (Anzahl Quellen, Längen, ms) – nie Frage, Antwort oder Inhalte.
 """
@@ -33,6 +37,79 @@ MAX_ANTWORT_TOKEN = 300
 STUECK = 350                  # Ausschnitte werden aus Stücken dieser Länge gewählt
 
 
+@dataclass(frozen=True)
+class Rechner:
+    """Wo die KI rechnet und wie viel Quellen-Text sie dort in vertretbarer Zeit liest."""
+    name: str                        # "nas" | "gpu"
+    url: str
+    schluessel: str = field(default="", repr=False)
+    max_notizen: int = MAX_NOTIZEN
+    max_dokumente: int = MAX_DOKUMENTE
+    max_je_quelle: int = MAX_JE_QUELLE
+    max_gesamt: int = MAX_QUELLEN_ZEICHEN
+    max_antwort: int = MAX_ANTWORT_TOKEN
+    timeout: float = 600             # bis zum ersten Wort und zwischen zwei Stücken
+
+
+def nas_rechner(url: str) -> Rechner:
+    return Rechner("nas", url)
+
+
+# GPU-PC (llama.cpp mit CUDA, dasselbe Modell): liest Tausende Token je Sekunde → 3× so viel Quellen-Text, längere
+# Antworten. 12 000 Zeichen ≈ 4 000–5 000 Token, passt mit Antwort in den Kontext von 12 288 Token (tools/gpu-pc).
+GPU_NOTIZEN, GPU_DOKUMENTE, GPU_JE_QUELLE, GPU_GESAMT, GPU_ANTWORT = 5, 5, 2500, 12000, 600
+GPU_TIMEOUT = 120                    # inkl. Modell neu laden, wenn der PC den Grafikspeicher freigegeben hatte
+URL_MUSTER = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]+$")
+
+
+def gpu_url_pruefen(roh: str) -> str | None:
+    """Adresse aus den Einstellungen: nur http(s)://Rechner[:Port], ohne Pfad. "" = aus, None = ungültig."""
+    u = (roh or "").strip().rstrip("/")
+    if not u:
+        return ""
+    if "://" not in u:
+        u = "http://" + u
+    return u if URL_MUSTER.match(u) and len(u) <= 120 else None
+
+
+def gpu_rechner(einstellungen: dict) -> Rechner | None:
+    url = gpu_url_pruefen(str(einstellungen.get("gpu_ki_url") or ""))
+    if not url:
+        return None
+    return Rechner("gpu", url, str(einstellungen.get("gpu_ki_schluessel") or ""), GPU_NOTIZEN, GPU_DOKUMENTE,
+                   GPU_JE_QUELLE, GPU_GESAMT, GPU_ANTWORT, GPU_TIMEOUT)
+
+
+def _kopf(r: Rechner) -> dict:
+    return {"Authorization": f"Bearer {r.schluessel}"} if r.schluessel else {}
+
+
+def gpu_bereit(r: Rechner, transport=None) -> bool:
+    """Schnelle Probe vor jeder Frage: Ist der PC an und der Dienst da? Höchstens ~2 s – sonst gleich das NAS."""
+    try:
+        with httpx.Client(timeout=httpx.Timeout(2, connect=1.5), transport=transport) as c:
+            return c.get(r.url + "/health").status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def gpu_pruefen(r: Rechner, transport=None) -> tuple[bool, str]:
+    """Für den Knopf in den Einstellungen: erreichbar UND Schlüssel richtig? (ok, Meldung für den Nutzer)"""
+    try:
+        with httpx.Client(timeout=httpx.Timeout(5, connect=3), transport=transport) as c:
+            if c.get(r.url + "/health").status_code != 200:
+                return False, "Der Dienst antwortet, ist aber noch nicht bereit. In einer Minute noch einmal prüfen."
+            a = c.get(r.url + "/v1/models", headers=_kopf(r))
+    except httpx.HTTPError:
+        return False, ("Nicht erreichbar. Ist der PC an, die Adresse richtig und der Dienst eingerichtet "
+                       "(tools/gpu-pc/einrichten.ps1)?")
+    if a.status_code == 401:
+        return False, "Erreichbar, aber der Schlüssel passt nicht. Schlüssel aus schluessel.txt auf dem PC eintragen."
+    if a.status_code != 200:
+        return False, f"Erreichbar, aber der Dienst meldet HTTP {a.status_code}."
+    return True, "Verbunden – Fragen rechnet jetzt der GPU-PC, solange er an ist."
+
+
 class Belegung:
     """Eine Frage nach der anderen: die KI rechnet auf 2 Kernen, zwei gleichzeitig würden beide nur langsamer.
     Bricht der Browser mitten in einer Antwort ab, gibt sich die Belegung spätestens nach `max_s` selbst frei."""
@@ -55,6 +132,10 @@ class Belegung:
 
 
 belegung = Belegung()
+
+
+class KiAbgelehnt(KiFehler):
+    """Der GPU-PC lehnt den Schlüssel ab (401/403) – Einstellung falsch, nicht die Frage."""
 
 STOPPWOERTER = set("""
 aber alle allem allen aller alles als also am an ans auch auf aus bei beim bin bis bist bitte da dabei damit dann
@@ -140,27 +221,29 @@ def _trifft(woerter: list[str], *texte: str) -> bool:
     return any(w in klein for w in inhalt)
 
 
-def quellen_suchen(frage: str, notizen, db) -> list[Quelle]:
-    """Die passendsten Notizen und Dokumente zur Frage, mit Ausschnitt, gekürzt auf das Zeichen-Budget."""
+def quellen_suchen(frage: str, notizen, db, rechner: Rechner | None = None) -> list[Quelle]:
+    """Die passendsten Notizen und Dokumente zur Frage, mit Ausschnitt, gekürzt auf das Zeichen-Budget des Rechners."""
+    r = rechner or nas_rechner("")
     woerter = stichwoerter(frage)
     if not woerter:
         return []
     notizen_q: list[Quelle] = []
-    notiz_treffer = [n for n in notizen.volltext_rang(woerter, MAX_NOTIZEN * 4) if _trifft(woerter, n["name"], n["text"])]
-    for n in notiz_treffer[:MAX_NOTIZEN]:
-        notizen_q.append(Quelle(0, "notiz", n["pfad"], n["name"], "", ausschnitt(n["text"], woerter)))
-    dok_treffer = [d for d in db.volltext_rang(woerter, MAX_DOKUMENTE * 4)
+    notiz_treffer = [n for n in notizen.volltext_rang(woerter, r.max_notizen * 4) if _trifft(woerter, n["name"], n["text"])]
+    for n in notiz_treffer[:r.max_notizen]:
+        notizen_q.append(Quelle(0, "notiz", n["pfad"], n["name"], "", ausschnitt(n["text"], woerter, r.max_je_quelle)))
+    dok_treffer = [d for d in db.volltext_rang(woerter, r.max_dokumente * 4)
                    if _trifft(woerter, d.get("titel") or "", d.get("absender") or "", d.get("text") or "")]
     dok_q: list[Quelle] = []
-    for d in dok_treffer[:MAX_DOKUMENTE]:
+    for d in dok_treffer[:r.max_dokumente]:
         tag = d.get("datum") or ""
         info = " · ".join(x for x in (d.get("absender") or "", _datum_de(tag)) if x)
-        dok_q.append(Quelle(0, "dok", str(d["id"]), d.get("titel") or "Dokument", info, ausschnitt(d.get("text") or "", woerter)))
+        dok_q.append(Quelle(0, "dok", str(d["id"]), d.get("titel") or "Dokument", info,
+                            ausschnitt(d.get("text") or "", woerter, r.max_je_quelle)))
     # abwechselnd Notiz und Dokument – sonst bliebe bei knappem Budget für die Briefe nichts übrig
     funde = [q for paar in zip_longest(notizen_q, dok_q) for q in paar if q]
     aus, summe = [], 0
     for q in funde:
-        rest = MAX_QUELLEN_ZEICHEN - summe
+        rest = r.max_gesamt - summe
         if rest < 200:                    # ein paar Wörter helfen der KI nicht, kosten aber Zeit
             break
         q.text = q.text[:rest]
@@ -186,17 +269,21 @@ def nachrichten(frage: str, quellen: list[Quelle], heute: date | None = None) ->
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": nutzer}]
 
 
-def antworten(frage: str, quellen: list[Quelle], url: str, timeout: float = 600, transport=None):
-    """Antwort der lokalen KI Stück für Stück (Generator). Wirft KiNichtErreichbar/KiFehler."""
+def antworten(frage: str, quellen: list[Quelle], rechner: Rechner | str, transport=None):
+    """Antwort der lokalen KI Stück für Stück (Generator). Wirft KiNichtErreichbar/KiFehler.
+    `rechner`: ein Rechner oder (wie bis 2.1) nur die Adresse der KI auf dem NAS."""
+    rech = rechner if isinstance(rechner, Rechner) else nas_rechner(rechner)
     body = {"model": "lokal", "messages": nachrichten(frage, quellen), "temperature": 0.2,
-            "max_tokens": MAX_ANTWORT_TOKEN, "stream": True}
+            "max_tokens": rech.max_antwort, "stream": True}
     # Bis das erste Wort kommt, kann es dauern: Die KI liest erst alle Quellen (oder legt gerade ein Dokument ab).
-    zeit = httpx.Timeout(timeout, connect=10)
+    zeit = httpx.Timeout(rech.timeout, connect=10 if rech.name == "nas" else 3)
     try:
         with httpx.Client(timeout=zeit, transport=transport) as c:
-            with c.stream("POST", url.rstrip("/") + "/v1/chat/completions", json=body) as r:
+            with c.stream("POST", rech.url.rstrip("/") + "/v1/chat/completions", json=body, headers=_kopf(rech)) as r:
                 if r.status_code >= 500:
                     raise KiNichtErreichbar(f"KI antwortet mit HTTP {r.status_code}")
+                if r.status_code in (401, 403):
+                    raise KiAbgelehnt(f"KI lehnt den Schlüssel ab (HTTP {r.status_code})")
                 if r.status_code != 200:
                     raise KiFehler(f"KI antwortet mit HTTP {r.status_code}")
                 for zeile in r.iter_lines():

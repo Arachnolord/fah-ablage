@@ -63,7 +63,8 @@ def einbinden(app: FastAPI, seite, db, notizen: nz.Notizen, anzeige_pfad: str) -
 
     @app.get("/notizen")
     def notizen_seite(request: Request):
-        return seite(request, "notizen.html", anzeige=anzeige_pfad)
+        return seite(request, "notizen.html", anzeige=anzeige_pfad,
+                     gpu=bool(fragen.gpu_rechner(config.lade_einstellungen())))
 
     @app.get("/api/notizen/baum")
     def baum():
@@ -173,7 +174,9 @@ def einbinden(app: FastAPI, seite, db, notizen: nz.Notizen, anzeige_pfad: str) -
     @app.post("/api/notizen/frage")
     def frage(e: _Frage):
         """KI-Frage an Notizen und Dokumente (2.1). Antwort als Zeilen-JSON, Stück für Stück:
-        {"quellen": [...]}, dann {"t": "…"} …, am Ende {"fertig": true} oder {"fehler": "…"}."""
+        {"quellen": [...], "rechner": "gpu"|"nas"}, dann {"t": "…"} …, am Ende {"fertig": true} oder {"fehler": "…"}.
+        Seit 2.2 zuerst der GPU-PC (wenn eingetragen und an); fällt er vor dem ersten Wort aus, kommt
+        {"wechsel": "…"} und danach neue Quellen für das NAS."""
         f = " ".join((e.frage or "").split())[:fragen.MAX_FRAGE]
         if len(f) < 3:
             return JSONResponse({"fehler": "Bitte eine Frage eingeben."}, status_code=400)
@@ -185,22 +188,39 @@ def einbinden(app: FastAPI, seite, db, notizen: nz.Notizen, anzeige_pfad: str) -
             if marke is None:
                 yield zeile({"fehler": "Es läuft schon eine Frage – bitte warten, bis sie beantwortet ist."})
                 return
-            start, quellen, zeichen, ergebnis = time.monotonic(), [], 0, "fehler"
+            start, quellen, zeichen, ergebnis, rechner = time.monotonic(), [], 0, "fehler", "nas"
             try:
-                quellen = fragen.quellen_suchen(f, notizen, db)
-                yield zeile({"quellen": [q.fuer_web() for q in quellen]})
-                if not quellen:
-                    ergebnis = "ohne_quellen"
-                    yield zeile({"t": "Dazu habe ich in deinen Notizen und Dokumenten nichts gefunden. Versuch es mit "
-                                      "anderen Stichwörtern – etwa einem Absender, einer Art oder einem Jahr."})
-                    yield zeile({"fertig": True})
-                    return
-                for stueck in fragen.antworten(f, quellen, config.KI_URL):
-                    zeichen += len(stueck)
-                    yield zeile({"t": stueck})
+                reihe = [fragen.nas_rechner(config.KI_URL)]
+                gpu = fragen.gpu_rechner(config.lade_einstellungen())
+                if gpu and fragen.gpu_bereit(gpu):
+                    reihe.insert(0, gpu)
+                for i, r in enumerate(reihe):
+                    rechner = r.name
+                    quellen = fragen.quellen_suchen(f, notizen, db, r)
+                    yield zeile({"quellen": [q.fuer_web() for q in quellen], "rechner": r.name})
+                    if not quellen:
+                        ergebnis = "ohne_quellen"
+                        yield zeile({"t": "Dazu habe ich in deinen Notizen und Dokumenten nichts gefunden. Versuch es "
+                                          "mit anderen Stichwörtern – etwa einem Absender, einer Art oder einem Jahr."})
+                        yield zeile({"fertig": True})
+                        return
+                    try:
+                        for stueck in fragen.antworten(f, quellen, r):
+                            zeichen += len(stueck)
+                            yield zeile({"t": stueck})
+                        break
+                    except KiFehler as x:
+                        if zeichen or i == len(reihe) - 1:
+                            raise
+                        # GPU-PC fiel vor dem ersten Wort aus (aus, Spiel belegt die Grafikkarte, Schlüssel falsch …)
+                        log.info("frage gpu_ausfall=%s", type(x).__name__)
+                        grund = ("lehnt den Schlüssel ab (Einstellungen prüfen)" if isinstance(x, fragen.KiAbgelehnt)
+                                 else "antwortet gerade nicht")
+                        yield zeile({"wechsel": f"Der GPU-PC {grund} – jetzt rechnet die KI auf dem NAS, "
+                                                "das dauert 2–5 Minuten."})
                 ergebnis = "ok"
                 db.zaehle("fragen")              # nur die Anzahl (Kachel auf der Übersicht)
-                yield zeile({"fertig": True, "sekunden": round(time.monotonic() - start)})
+                yield zeile({"fertig": True, "sekunden": round(time.monotonic() - start), "rechner": rechner})
             except KiNichtErreichbar:
                 yield zeile({"fehler": "Die KI ist gerade nicht erreichbar (startet sie noch?). Bitte gleich noch einmal fragen."})
             except KiFehler:
@@ -211,8 +231,8 @@ def einbinden(app: FastAPI, seite, db, notizen: nz.Notizen, anzeige_pfad: str) -
             finally:
                 fragen.belegung.freigeben(marke)
                 # nur Zahlen – nie Frage, Antwort oder Inhalte
-                log.info("frage ergebnis=%s quellen=%d antwort_zeichen=%d ms=%d", ergebnis, len(quellen), zeichen,
-                         int((time.monotonic() - start) * 1000))
+                log.info("frage ergebnis=%s rechner=%s quellen=%d antwort_zeichen=%d ms=%d", ergebnis, rechner,
+                         len(quellen), zeichen, int((time.monotonic() - start) * 1000))
 
         return StreamingResponse(strom(), media_type="application/x-ndjson",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})

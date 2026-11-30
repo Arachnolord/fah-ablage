@@ -134,6 +134,12 @@ async function browserStarten(profil) {
 }
 
 const UEBERLAUF = 'document.documentElement.scrollWidth > window.innerWidth + 1';
+// Werkzeugleiste links in den Notizen: wie viele Zeilen, wie breit die Knöpfe zusammen, wie viel Platz da ist
+const WERKZEUGLEISTE = `(() => { const l = document.querySelector('.nz-werkzeuge'), k = [...l.querySelectorAll('.nz-wz')];
+  const st = getComputedStyle(l), lueke = parseFloat(st.columnGap) || 0;
+  return { zeilen: new Set(k.map(b => b.offsetTop)).size, einzeln: k.map(b => Math.round(b.getBoundingClientRect().width)).join('+'),
+    breite: Math.round(k.reduce((s, b) => s + b.getBoundingClientRect().width, 0) + lueke * (k.length - 1)),
+    platz: Math.round(l.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight)) }; })()`;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Ablauf
@@ -203,6 +209,8 @@ async function hauptlauf() {
     pruefe(await p.js("document.querySelector('#nz-ansicht').innerText.includes('Einkommensteuerbescheid 2025')"), 'Link auf ein Dokument wird mit Titel gezeigt');
     pruefe(await p.js("(document.querySelector('#nz-rechts')?.innerText || '').includes('Willkommen')"), 'Rückverweis von „Willkommen“ rechts');
     pruefe(!(await p.js(UEBERLAUF)), 'kein waagrechter Überlauf (breit)');
+    const wz = await p.js(WERKZEUGLEISTE);
+    pruefe(wz.zeilen === 1, `Werkzeugleiste der Notizen in einer Zeile (${wz.zeilen} Zeilen, Knöpfe ${wz.einzeln} = ${wz.breite} von ${wz.platz} px)`);
     await p.foto('7-notizen.png');
 
     console.log('→ Notizen: Bearbeiten');
@@ -223,7 +231,7 @@ async function hauptlauf() {
     await p.klick('#nz-rechts [data-beispiel]', 'Beispielfrage rechts übernommen');
     pruefe((await p.js("document.querySelector('.nz-frage-feld').value")).includes('Nachzahlung'), 'Beispiel steht im Fragefeld');
     await p.js("document.querySelector('.nz-frage-form').requestSubmit(), true");
-    await p.bis("document.querySelector('.nz-frage-status')?.innerText.includes('Antwort der lokalen KI')", 'Antwort fertig', 30_000);
+    await p.bis("/Antwort (vom GPU-PC|der KI auf dem NAS) nach/.test(document.querySelector('.nz-frage-status')?.innerText || '')", 'Antwort fertig', 30_000);
     const quellen = await p.js("document.querySelectorAll('.nz-frage-quellen li').length");
     pruefe(quellen >= 2, `${quellen} Quellen unter der Antwort`);
     pruefe(await p.js("document.querySelectorAll('.nz-frage-antwort a.nz-link.dok').length >= 2"), '[Q…] in der Antwort sind Links auf das Dokument');
@@ -242,6 +250,10 @@ async function hauptlauf() {
     await p.foto('6-handy.png');
     await p.gehe(url + '/notizen', "document.querySelectorAll('#nz-baum .nz-zeile').length > 3", 'Notizen schmal');
     pruefe(!(await p.js(UEBERLAUF)), 'Notizen ohne waagrechten Überlauf (schmal)');
+    await p.klick('.nz-umschalter [data-bereich="links"]', 'schmal: „Dateien“ angetippt');
+    const wzs = await p.js(WERKZEUGLEISTE);
+    pruefe(wzs.zeilen === 1, `Werkzeugleiste schmal in einer Zeile (${wzs.zeilen} Zeilen, Knöpfe ${wzs.einzeln} = ${wzs.breite} von ${wzs.platz} px)`);
+    await p.klick('.nz-umschalter [data-bereich="mitte"]', 'schmal: zurück zur Notiz');
     await p.gehe(url + '/', "!!document.querySelector('a.kachel[href=\"/notizen#fragen\"]')", 'Übersicht schmal');
     await p.klick('a.kachel[href="/notizen#fragen"]', 'Kachel „Fragen an die KI“ angetippt');
     await p.bis("location.pathname === '/notizen' && !!document.querySelector('#nz-ansicht .nz-frage-feld')", 'Fragen schmal über die Kachel');

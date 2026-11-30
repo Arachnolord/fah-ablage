@@ -55,7 +55,7 @@ STANDARD_ARTEN = [
     "Sonstiges",
 ]
 STANDARD = {"arten": STANDARD_ARTEN, "unsicher_schwelle": 0.75, "art_hinweise": {},
-            "import_ordner": STANDARD_IMPORT_ORDNER}
+            "import_ordner": STANDARD_IMPORT_ORDNER, "gpu_ki_url": "", "gpu_ki_schluessel": ""}
 
 _lock = threading.Lock()
 
@@ -89,6 +89,9 @@ def lade_einstellungen() -> dict:
         if isinstance(h, dict) else {}
     if not isinstance(e.get("import_ordner"), str):
         e["import_ordner"] = STANDARD_IMPORT_ORDNER
+    for k in ("gpu_ki_url", "gpu_ki_schluessel"):
+        if not isinstance(e.get(k), str):
+            e[k] = ""
     try:
         e["unsicher_schwelle"] = min(0.99, max(0.0, float(e["unsicher_schwelle"])))
     except (TypeError, ValueError):

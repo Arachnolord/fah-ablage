@@ -74,11 +74,18 @@ Fragen an die KI.
   stützt sich nur auf diese Quellen und verweist auf sie. Nichts verlässt das NAS, nichts wird gespeichert (nur die Anzahl
   der Fragen für die Kachel). Auf dem NAS (2 Kerne) dauert eine Antwort meist 2–5 Minuten – gemessen: ~12 Token/s Einlesen, ~2 Token/s Schreiben; die
   Quellen sind deshalb auf 4000 Zeichen begrenzt. Eine Frage nach der anderen.
+- **Schneller über den GPU-PC (seit 2.2, optional):** Ist unter Einstellungen ein PC mit NVIDIA-Grafikkarte eingetragen,
+  rechnet er die Fragen – dasselbe Modell, gemessen auf einer RTX 5060 Ti: ~4 800 Token/s Einlesen, ~100 Token/s
+  Schreiben, eine Antwort in wenigen Sekunden. Er bekommt mehr Quellen (je 5 Notizen und Dokumente, zusammen 12 000
+  Zeichen) und darf länger antworten. Vor jeder Frage prüft die App in ≤ 2 s, ob er da ist; ist er aus oder fällt er
+  vor dem ersten Wort aus, rechnet wie bisher das NAS. Die Ausschnitte gehen dafür im Heimnetz an den PC, nie ins
+  Internet. Einrichtung auf dem PC: `tools/gpu-pc/einrichten.ps1` (llama.cpp für Windows mit CUDA, Aufgabe beim
+  Systemstart, Firewall nur für das NAS, Schlüssel; gibt den Grafikspeicher 3 Minuten nach der letzten Frage frei).
 - **Übersicht:** Dateien hineinziehen oder antippen, Kacheln für „in Arbeit“, „abgelegt“, „unsicher“, Import.
 - **Suche:** Volltext, Art, Absender, Zeitraum, Jahr-Schnellwahl, nur unsichere, Papierkorb.
 - **Dokument:** Öffnen/Herunterladen, Art/Absender/Datum/Titel korrigieren → Datei wandert mit,
   die App merkt sich die Zuordnung als Regel (Absender → Art, Schreibweise → Absender).
-- **Einstellungen:** Arten-Liste, Schwelle für „unsicher“, Ordner importieren (beliebiger Ordner im persönlichen Ordner, per Klick gewählt; Eingang/Archiv ausgenommen, Video/Musik übersprungen), gelernte Regeln.
+- **Einstellungen:** Arten-Liste, Schwelle für „unsicher“, Ordner importieren (beliebiger Ordner im persönlichen Ordner, per Klick gewählt; Eingang/Archiv ausgenommen, Video/Musik übersprungen), GPU-PC für Fragen (Adresse, Schlüssel, „Verbindung prüfen“), gelernte Regeln.
 - **Zweiter Blick:** Unsichere Dokumente werden ein zweites Mal angeschaut – erst mit fast gleichen, schon sicheren Dokumenten verglichen (≥ 2 Nachbarn, Ähnlichkeit ≥ 0,6, 80 % einig; gemessen 99,6 % richtig), dann von der KI mit mehr Text und diesen Vorbildern. Geklärte unter Dokumente → „vom zweiten Blick geklärt“.
 - **Lohnzettel:** Titel immer „Gehaltsabrechnung <Monat> <Jahr>“ (Abrechnungsmonat aus dem Text).
 - **Doppelte:** Liste aller byte-gleichen (SHA-256) Dateien, die nicht erneut abgelegt wurden, je abgelegtem Dokument; aufbewahrte Kopien aus dem Eingang herunterladen/löschen. Ähnliche Dokumente (Lohnzettel anderer Monat) sind nie „doppelt“.
