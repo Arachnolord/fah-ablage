@@ -12,7 +12,7 @@
 // Nie die echte Ablage: tools/demo_instanz.py baut eine Wegwerf-Instanz mit ERFUNDENEN Briefen an „Max Mustermann,
 // Musterstadt“ und erfundenen Notizen, ohne Arbeiter und ohne KI, auf 127.0.0.1 und einem freien Port.
 // Python: ABLAGE_PYTHON (Vorgabe ~/.cache/fah-ablage-venv/bin/python, venv mit app/requirements.txt).
-// Browser: Chromium headless aus dem Playwright-Zwischenspeicher (sonst ABLAGE_CHROME), gedrosselt mit taskpolicy -b,
+// Browser: Chromium headless aus dem Playwright-Zwischenspeicher (sonst ABLAGE_CHROME), mit voller Leistung,
 // immer mit --use-mock-keychain. Bedient wird über das DevTools-Protokoll (Node ≥ 22 hat WebSocket eingebaut).
 
 import { spawn } from 'node:child_process';
@@ -40,7 +40,7 @@ const freierPort = () => new Promise((ok, nein) => {
 
 async function demoStarten(basis, port) {
   if (!existsSync(PYTHON)) throw new Error(`Kein Python mit den App-Paketen: ${PYTHON} (ABLAGE_PYTHON setzen)`);
-  const kind = spawn('/usr/sbin/taskpolicy', ['-b', PYTHON, path.join(HIER, 'demo_instanz.py'), basis, String(port)],
+  const kind = spawn(PYTHON, [path.join(HIER, 'demo_instanz.py'), basis, String(port)],
     { stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   kind.stderr.on('data', d => { log += d; });
@@ -77,7 +77,7 @@ function chromeFinden() {
 
 async function browserStarten(profil) {
   const { bin, args } = chromeFinden();
-  const kind = spawn('/usr/sbin/taskpolicy', ['-b', bin, ...args, '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profil}`,
+  const kind = spawn(bin, [...args, '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profil}`,
     '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', '--disable-gpu', '--lang=de-DE', 'about:blank'],
   { stdio: ['ignore', 'ignore', 'pipe'] });
   const adresse = await new Promise((ok, nein) => {
