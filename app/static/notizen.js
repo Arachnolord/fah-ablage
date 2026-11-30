@@ -1314,7 +1314,7 @@
     RECHTS.textContent = "";
     if (t && t.typ === "frage") {
       RECHTS.append(el("h2", { text: "So fragst du" }),
-        el("p", { klasse: "hinweis", text: "ⓘ Gesucht wird nach den Wörtern deiner Frage. Nenne, was im Brief oder in der Notiz steht – einen Absender, eine Art, ein Jahr oder einen Betrag." }),
+        el("p", { klasse: "hinweis", text: "ⓘ Gesucht wird nach den Wörtern deiner Frage, auch in zusammengesetzten Wörtern („Steuerbescheid“ findet den Einkommensteuerbescheid). Nenne, was im Brief oder in der Notiz steht – einen Absender, eine Art, ein Jahr oder einen Betrag. Mit „letzte“ oder „aktuelle“ kommen die neuesten Briefe zuerst." }),
         el("ul", { klasse: "nz-frage-beispiele" },
           ["Wie hoch war die Nachzahlung der Nebenkosten 2025?", "Was kostet der Mobilfunkvertrag im Monat?", "Welche Belege fehlen noch für die Steuer?"]
             .map(b => el("li", null, el("button", { type: "button", daten: { beispiel: b }, text: b })))),
@@ -1375,7 +1375,8 @@
     if (!zielRoh) { const t = aktiverTab(); if (t && abschnitt) springe(t, abschnitt); return; }
     const z = aufloesen(zielRoh);
     if (z && z.typ === "n") return oeffnen("notiz", z.pfad, { neuerTab, abschnitt });
-    if (z && z.typ === "d") return oeffnen("dok", z.id, { neuerTab });
+    // Ein Dokument öffnet immer im Tab daneben: die Notiz bleibt offen (Praxistest 30.11.: sonst ersetzte der Brief die Notiz)
+    if (z && z.typ === "d") return oeffnen("dok", z.id, { neuerTab: true });
     if (z && z.typ === "a") return oeffnen("datei", z.pfad, { neuerTab });
     const teilePfad = zielRoh.replace(/\.md$/i, "").split("/").map(x => x.trim()).filter(Boolean);
     const name = teilePfad.pop() || zielRoh;

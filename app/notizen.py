@@ -20,6 +20,9 @@ import time
 import unicodedata
 from pathlib import Path
 
+import volltext
+from volltext import oder_anfrage
+
 ENDUNG = ".md"
 PAPIERKORB = ".papierkorb"
 ANHAENGE = "Anhänge"
@@ -426,14 +429,31 @@ class Notizen:
     def volltext_rang(self, woerter: list[str], limit: int = 3) -> list[dict]:
         """Für KI-Fragen (2.1): Notizen, die IRGENDEIN Stichwort enthalten, nach Rang (bm25) – mit Text."""
         self.aktualisieren()
-        woerter = [w for w in woerter if re.fullmatch(r"\w+", w or "")][:12]
-        if not woerter:
+        q = oder_anfrage(woerter)
+        if not q:
             return []
-        q = " OR ".join(f'"{w}"*' for w in woerter)
         with self._lock:
             rows = self._c.execute("SELECT pfad, name, text FROM volltext WHERE volltext MATCH ? "
                                    "ORDER BY bm25(volltext, 0, 8, 1) LIMIT ?", (q, int(limit))).fetchall()
         return [{"pfad": r["pfad"], "name": r["name"], "text": r["text"] or ""} for r in rows]
+
+    def volltext_ids(self, woerter: list[str]) -> set[str]:
+        """Pfade der Notizen mit einem der Wörter (Wortanfang) – zum Zählen, wie viel einer Frage trifft (2.2.1)."""
+        q = oder_anfrage(woerter)
+        if not q:
+            return set()
+        with self._lock:
+            return {r["pfad"] for r in self._c.execute("SELECT pfad FROM volltext WHERE volltext MATCH ?", (q,))}
+
+    def kennt_praefix(self, praefix: str) -> bool:
+        self.aktualisieren()
+        with self._lock:
+            return volltext.kennt_praefix(self._c, praefix)
+
+    def endend_auf(self, wort: str, n: int = 10) -> list[str]:
+        self.aktualisieren()
+        with self._lock:
+            return volltext.endend_auf(self._c, wort, n)
 
     def zahlen(self) -> dict:
         self.aktualisieren()

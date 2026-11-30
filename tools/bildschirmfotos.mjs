@@ -6,6 +6,8 @@
 //
 //   node tools/bildschirmfotos.mjs              Fotos neu machen (nach jeder sichtbaren Änderung)
 //   node tools/bildschirmfotos.mjs --nur-probe  nur bedienen und prüfen, keine Fotos schreiben
+//   node tools/bildschirmfotos.mjs --praxistest nur den Praxistest der Stand-Datei nachspielen (Notiz „Probe“ mit
+//                                               [[-Link, Lesen, Graph, Frage, Q1, Zähler) – mit echten Tastatureingaben
 //
 // Nie die echte Ablage: tools/demo_instanz.py baut eine Wegwerf-Instanz mit ERFUNDENEN Briefen an „Max Mustermann,
 // Musterstadt“ und erfundenen Notizen, ohne Arbeiter und ohne KI, auf 127.0.0.1 und einem freien Port.
@@ -23,7 +25,8 @@ import { fileURLToPath } from 'node:url';
 
 const HIER = path.dirname(fileURLToPath(import.meta.url));
 const ZIEL = path.join(HIER, '..', 'docs', 'screenshots');
-const NUR_PROBE = process.argv.includes('--nur-probe');
+const NUR_PRAXIS = process.argv.includes('--praxistest');
+const NUR_PROBE = NUR_PRAXIS || process.argv.includes('--nur-probe');
 const BREITE = 1440, HOEHE = 900, SKALA = 1;
 const PYTHON = process.env.ABLAGE_PYTHON || path.join(os.homedir(), '.cache', 'fah-ablage-venv', 'bin', 'python');
 const warte = ms => new Promise(r => setTimeout(r, ms));
@@ -121,6 +124,14 @@ async function browserStarten(profil) {
       pruefe(ok, was);
       await warte(300);
     },
+    // Echte Eingaben wie am Gerät (lösen input/keydown/change aus wie beim Tippen)
+    async tippe(text) { await s('Input.insertText', { text }); await warte(120); },
+    async taste(key) {
+      const k = { Enter: ['Enter', 13, '\r'], Tab: ['Tab', 9, ''], Escape: ['Escape', 27, ''], ArrowDown: ['ArrowDown', 40, ''] }[key];
+      await s('Input.dispatchKeyEvent', { type: 'keyDown', key, code: k[0], windowsVirtualKeyCode: k[1], text: k[2] || undefined });
+      await s('Input.dispatchKeyEvent', { type: 'keyUp', key, code: k[0], windowsVirtualKeyCode: k[1] });
+      await warte(150);
+    },
     async foto(name) {
       if (NUR_PROBE) return;
       await seite.js('document.activeElement && document.activeElement.blur && document.activeElement.blur(), true');
@@ -144,6 +155,186 @@ const WERKZEUGLEISTE = `(() => { const l = document.querySelector('.nz-werkzeuge
 // ---------------------------------------------------------------------------------------------------------------
 // Ablauf
 
+// Der Praxistest aus der Stand-Datei (Arbeit/maschine/projekte/fah-ablage.md), Schritt für Schritt so, wie der Betreiber
+// ihn macht: tippen statt Werte setzen, damit Vorschläge, Speichern und Umbenennen wirklich ausgelöst werden.
+const KACHEL_FRAGEN = "Number(document.querySelector('a.kachel[href=\"/notizen#fragen\"] .kachel-zahl')?.innerText)";
+const AKTIVER_TAB = "(document.querySelector('#nz-tabs [aria-selected=true]')?.innerText || '')";
+
+async function praxistest(p, url, basis) {
+  console.log('→ Praxistest: Ausgangslage');
+  await p.gehe(url + '/', "!!document.querySelector('a.kachel[href=\"/notizen#fragen\"]')", 'Übersicht');
+  const fragenVorher = await p.js(KACHEL_FRAGEN);
+  const notizDatei = path.join(basis, 'notizen', 'Probe.md');
+  pruefe(!existsSync(notizDatei), 'noch keine Probe.md im Notizen-Ordner');
+
+  console.log('→ Praxistest 1: „+ Notiz“, Titel „Probe“, Text mit [[ und Vorschlag');
+  await p.gehe(url + '/notizen', "document.querySelectorAll('#nz-baum .nz-zeile').length > 3", 'Notizen');
+  await p.klick('.nz-wz[data-aktion="neu"]', '„+ Notiz“ angeklickt');
+  await p.bis("document.activeElement?.classList.contains('nz-titel')", 'Titelfeld der neuen Notiz hat den Fokus');
+  pruefe(await p.js("document.activeElement.selectionStart === 0 && document.activeElement.selectionEnd === document.activeElement.value.length"), 'Titel „Unbenannt“ ist markiert – Tippen ersetzt ihn');
+  await p.tippe('Probe');
+  await p.taste('Enter');
+  await p.bis("document.activeElement?.classList.contains('nz-editor') && document.querySelector('.nz-titel')?.value === 'Probe'", 'nach Enter im Text, Titel „Probe“');
+  await p.bis(`${AKTIVER_TAB}.includes('Probe')`, 'Tab heißt „Probe“ (umbenannt)');
+  pruefe(true, 'Notiz in „Probe“ umbenannt, Cursor im Text');
+  await p.tippe('Nachzahlung prüfen: ');
+  await p.tippe('['); await p.tippe('[');
+  await p.bis("!document.querySelector('#nz-vorschlag').hidden", 'Vorschläge nach [[');
+  pruefe(await p.js("[...document.querySelectorAll('#nz-vorschlag [data-i]')].some(b => b.innerText.includes('📄'))"), 'Vorschläge enthalten Dokumente der Ablage (📄)');
+  await p.tippe('Nebenkostenabr');             // die Demo hat auch eine Notiz „Nebenkosten“ – die stünde zu Recht oben
+  await p.bis("(document.querySelector('#nz-vorschlag [aria-selected=true]')?.innerText || '').includes('Nebenkostenabrechnung 2025')", 'Vorschlag „Nebenkostenabrechnung 2025“ steht oben');
+  await p.taste('Enter');
+  const text = await p.js("document.querySelector('.nz-editor').value");
+  pruefe(/\[\[dok:\d+\|[^\]]+\]\]$/.test(text), `Dokument-Link eingesetzt (${text.length} Zeichen)`);
+  await p.bis("document.querySelector('#nz-status')?.innerText === 'Gespeichert'", 'von selbst gespeichert', 10_000);
+  pruefe(existsSync(notizDatei), 'Probe.md liegt im Notizen-Ordner');
+
+  console.log('→ Praxistest 2: „Lesen“, Link zeigt den Dokumenttitel, Klick öffnet das Dokument im Tab daneben');
+  await p.klick('#nz-ansicht button[data-modus="lesen"]', '„Lesen“ angeklickt');
+  await p.bis("!!document.querySelector('#nz-ansicht .nz-lesen a.nz-link.dok')", 'Dokument-Link im Lesemodus');
+  const linkText = await p.js("document.querySelector('#nz-ansicht .nz-lesen a.nz-link.dok').innerText");
+  pruefe(linkText.includes('Nebenkostenabrechnung 2025'), `Link zeigt Datum und Titel des Dokuments („${linkText.trim()}“)`);
+  const tabsVorher = await p.js("document.querySelectorAll('#nz-tabs .nz-tab').length");
+  await p.klick('#nz-ansicht .nz-lesen a.nz-link.dok', 'Dokument-Link angeklickt');
+  await p.bis(`${AKTIVER_TAB}.includes('Nebenkostenabrechnung')`, 'Dokument-Tab aktiv');
+  const tabsNachher = await p.js("[...document.querySelectorAll('#nz-tabs .nz-tab')].map(t => t.innerText.trim())");
+  // war der Brief schon offen (voller Lauf: Quelle aus der Fragen-Probe), wird sein Tab nur nach vorn geholt
+  pruefe(tabsNachher.length >= tabsVorher && tabsNachher.some(t => t.includes('Probe')), `Dokument öffnet im Tab daneben, „Probe“ bleibt offen (${tabsVorher} → ${tabsNachher.length} Tabs)`);
+
+  console.log('→ Praxistest 3: „◎“ Graph – Probe ist ein Punkt mit Linie zum Dokument');
+  await p.klick('.nz-wz[data-aktion="graph"]', '„◎“ angeklickt');
+  await p.bis("!!document.querySelector('#nz-ansicht canvas')", 'Graph-Zeichenfläche');
+  const g = await p.js("fetch('/api/notizen/graph?alle=1&fehlende=1').then(r => r.json())");
+  const dokNr = (/\[\[dok:(\d+)\|/.exec(text) || [])[1];
+  pruefe(g.knoten.some(k => k.id === 'n:Probe.md'), 'Probe ist ein Punkt im Graph');
+  pruefe(g.kanten.some(([a, b]) => (a === 'n:Probe.md' && b === 'd:' + dokNr) || (b === 'n:Probe.md' && a === 'd:' + dokNr)), 'Linie von Probe zum verlinkten Dokument');
+
+  console.log('→ Praxistest 4: „✦ KI“, Frage aus der Anleitung');
+  await p.klick('.nz-wz[data-aktion="fragen"]', '„✦ KI“ angeklickt');
+  await p.bis("document.activeElement?.classList.contains('nz-frage-feld')", 'Fragefeld hat den Fokus');
+  await p.tippe('Wie hoch war die letzte Nebenkostenabrechnung?');
+  await p.klick('.nz-frage-form button[type=submit]', '„Fragen“ gedrückt');
+  await p.bis("/Antwort (vom GPU-PC|der KI auf dem NAS) nach/.test(document.querySelector('.nz-frage-status')?.innerText || '') || !!document.querySelector('.nz-frage-antwort .meldung.fehler')", 'Antwort fertig', 30_000);
+  pruefe(!(await p.js("!!document.querySelector('.nz-frage-antwort .meldung.fehler')")), 'keine Fehlermeldung');
+  const quellen = await p.js("[...document.querySelectorAll('.nz-frage-quellen li')].map(l => l.innerText.replace(/\\s+/g, ' ').trim())");
+  pruefe(quellen.length > 0, `Antwort nennt Quellen (${quellen.length})`);
+  pruefe(quellen.some(q => q.includes('Nebenkostenabrechnung 2025')), 'die Nebenkostenabrechnung ist unter den Quellen');
+  console.log('    Quellen: ' + quellen.join(' | '));
+
+  console.log('→ Praxistest 5: grünes „Q…“ in der Antwort');
+  const qLink = await p.js("(() => { const a = document.querySelector('.nz-frage-antwort a.nz-link'); return a ? { text: a.innerText.trim(), farbe: getComputedStyle(a).color } : null; })()");
+  pruefe(!!qLink && /^Q\d+$/.test(qLink.text), `Quellen-Kürzel als Link in der Antwort (${qLink?.text}, Farbe ${qLink?.farbe})`);
+  const qNr = Number((qLink?.text || 'Q1').slice(1));
+  const qTitel = (quellen.find(q => q.startsWith(`Q${qNr} · `)) || '').replace(/^Q\d+ · (📄 )?/, '').split(' ').slice(0, 2).join(' ');
+  await p.js("document.querySelector('.nz-frage-antwort a.nz-link').click(), true");
+  await p.bis(`${AKTIVER_TAB}.includes(${JSON.stringify(qTitel)})`, `Quelle Q${qNr} („${qTitel}“) im Tab`);
+  pruefe(true, `Q${qNr} geöffnet: „${qTitel}“`);
+  pruefe(await p.js("[...document.querySelectorAll('#nz-tabs .nz-tab')].some(t => t.innerText.includes('Fragen'))"), 'Fragen-Tab bleibt offen');
+
+  console.log('→ Praxistest: Kachel auf der Übersicht');
+  await p.gehe(url + '/', "!!document.querySelector('a.kachel[href=\"/notizen#fragen\"]')", 'Übersicht');
+  const fragenNachher = await p.js(KACHEL_FRAGEN);
+  pruefe(fragenNachher === fragenVorher + 1, `Kachel „Fragen an die KI“ zählt ${fragenVorher} → ${fragenNachher}`);
+}
+
+async function rundgang(p, url) {
+  console.log('→ Übersicht');
+  await p.bis("document.body.innerText.includes('abgelegt')", 'Kacheln der Übersicht');
+  await p.bis("Array.from(document.querySelectorAll('main img')).every(i => i.complete && i.naturalWidth > 0)", 'Vorschauen der Übersicht geladen', 60_000);
+  pruefe(await p.js("document.body.innerText.includes('Beitragsbescheid')"), 'zuletzt abgelegte Dokumente sichtbar');
+  pruefe(await p.js("!!document.querySelector('a.kachel[href=\"/notizen#fragen\"]')"), 'Kachel „Fragen an die KI“ auf der Übersicht');
+  pruefe(!(await p.js(UEBERLAUF)), 'kein waagrechter Überlauf (breit)');
+  await p.foto('1-uebersicht.png');
+
+  console.log('→ Dokumente (Tabelle)');
+  await p.gehe(url + '/dokumente', "document.querySelectorAll('table tbody tr').length > 0", 'Dokumententabelle');
+  const zeilen = await p.js("document.querySelectorAll('table tbody tr').length");
+  pruefe(zeilen >= 15, `Tabelle zeigt ${zeilen} Dokumente`);
+  await p.foto('2-dokumente.png');
+
+  console.log('→ Dokumente (Kacheln mit Vorschau)');
+  await p.gehe(url + '/dokumente?ansicht=kacheln', "document.querySelectorAll('img').length > 3", 'Kachelansicht');
+  await p.bis("Array.from(document.querySelectorAll('main img')).filter(i => i.complete && i.naturalWidth > 0).length >= 8", 'Vorschaubilder geladen', 60_000);
+  pruefe(true, 'Vorschaubilder der PDFs geladen');
+  await p.foto('3-kacheln.png');
+
+  console.log('→ Ein Dokument');
+  const dokLink = await p.js("(document.querySelector('a[href^=\"/dokument/\"]') || {}).href || ''");
+  pruefe(!!dokLink, 'Link auf ein Dokument gefunden');
+  await p.gehe(dokLink, "document.querySelector('form') && document.body.innerText.includes('Absender')", 'Dokumentansicht');
+  pruefe(await p.js("!!document.querySelector('iframe.vorschau-rahmen')"), 'PDF in der Dokumentansicht eingebettet');
+  await warte(2500);                                  // PDF-Betrachter im Rahmen baut sich auf
+  await p.foto('4-dokument.png');
+
+  console.log('→ Absender');
+  await p.gehe(url + '/absender', "document.body.innerText.includes('Musterfirma')", 'Absenderliste');
+  await p.foto('5-absender.png');
+
+  console.log('→ Unsicher');
+  const dokIds = "new Set(Array.from(document.querySelectorAll('main a[href^=\\'/dokument/\\']')).map(a => a.getAttribute('href').split('?')[0])).size";
+  await p.gehe(url + '/dokumente?unsicher=1', `${dokIds} > 0`, 'nur unsichere');
+  pruefe((await p.js(dokIds)) === 2, 'zwei unsichere Dokumente');
+
+  console.log('→ Notizen: Notiz lesen');
+  await p.gehe(url + '/notizen', "document.querySelectorAll('#nz-baum .nz-zeile').length > 3", 'Notizen-Baum');
+  await p.klick('#nz-baum .nz-zeile[data-pfad="Steuer 2026.md"]', 'Notiz „Steuer 2026“ im Baum angeklickt');
+  await p.bis("document.querySelector('#nz-ansicht')?.innerText.includes('Belege')", 'Notiz im Lesemodus');
+  pruefe(await p.js("document.querySelector('#nz-ansicht').innerText.includes('Einkommensteuerbescheid 2025')"), 'Link auf ein Dokument wird mit Titel gezeigt');
+  pruefe(await p.js("(document.querySelector('#nz-rechts')?.innerText || '').includes('Willkommen')"), 'Rückverweis von „Willkommen“ rechts');
+  pruefe(!(await p.js(UEBERLAUF)), 'kein waagrechter Überlauf (breit)');
+  const wz = await p.js(WERKZEUGLEISTE);
+  pruefe(wz.zeilen === 1, `Werkzeugleiste der Notizen in einer Zeile (${wz.zeilen} Zeilen, Knöpfe ${wz.einzeln} = ${wz.breite} von ${wz.platz} px)`);
+  await p.foto('7-notizen.png');
+
+  console.log('→ Notizen: Bearbeiten');
+  await p.klick('#nz-ansicht button[data-modus="bearbeiten"]', 'auf „Bearbeiten“ umgeschaltet');
+  await p.bis("!!document.querySelector('#nz-ansicht textarea, #nz-ansicht [contenteditable=true]')", 'Editor offen');
+  await p.foto('8-notiz-bearbeiten.png');
+  await p.klick('#nz-ansicht button[data-modus="lesen"]', 'zurück auf „Lesen“');
+
+  console.log('→ Notizen: Graph');
+  await p.klick('.nz-wz[data-aktion="graph"]', 'Graph geöffnet');
+  await p.bis("!!document.querySelector('#nz-ansicht canvas')", 'Graph-Zeichenfläche');
+  await warte(4000);                                  // Anordnung kommt zur Ruhe
+  await p.foto('9-graph.png');
+
+  console.log('→ Notizen: Fragen an die KI (Schein-KI der Demo)');
+  await p.klick('.nz-wz[data-aktion="fragen"]', 'Tab „Fragen“ über den Knopf geöffnet');
+  await p.bis("!!document.querySelector('#nz-ansicht .nz-frage-feld')", 'Fragefeld');
+  await p.klick('#nz-rechts [data-beispiel]', 'Beispielfrage rechts übernommen');
+  pruefe((await p.js("document.querySelector('.nz-frage-feld').value")).includes('Nachzahlung'), 'Beispiel steht im Fragefeld');
+  await p.js("document.querySelector('.nz-frage-form').requestSubmit(), true");
+  await p.bis("/Antwort (vom GPU-PC|der KI auf dem NAS) nach/.test(document.querySelector('.nz-frage-status')?.innerText || '')", 'Antwort fertig', 30_000);
+  const quellen = await p.js("document.querySelectorAll('.nz-frage-quellen li').length");
+  pruefe(quellen >= 2, `${quellen} Quellen unter der Antwort`);
+  pruefe(await p.js("document.querySelectorAll('.nz-frage-antwort a.nz-link.dok').length >= 2"), '[Q…] in der Antwort sind Links auf das Dokument');
+  pruefe(await p.js("document.querySelector('.nz-frage-antwort strong')?.innerText.includes('112,30')"), 'Markdown der Antwort dargestellt');
+  pruefe(await p.js("!document.querySelector('.nz-frage-form button').disabled"), 'Fragen-Knopf nach der Antwort wieder frei');
+  pruefe(!(await p.js(UEBERLAUF)), 'kein waagrechter Überlauf (breit)');
+  await p.foto('10-fragen.png');
+  await p.klick('.nz-frage-antwort a.nz-link.dok', 'Quelle aus der Antwort angeklickt');
+  await p.bis("document.querySelector('#nz-tabs [aria-selected=true]')?.innerText.includes('Nebenkostenabrechnung')", 'Dokument-Tab der Quelle');
+  pruefe(await p.js("document.querySelectorAll('#nz-tabs .nz-tab').length >= 3"), 'Fragen-Tab bleibt offen, Quelle öffnet daneben');
+
+  console.log('→ Handy (390 px)');
+  await p.groesse(390, 844, true);
+  await p.gehe(url + '/', "document.body.innerText.includes('abgelegt')", 'Übersicht schmal');
+  pruefe(!(await p.js(UEBERLAUF)), 'Übersicht ohne waagrechten Überlauf (schmal)');
+  await p.foto('6-handy.png');
+  await p.gehe(url + '/notizen', "document.querySelectorAll('#nz-baum .nz-zeile').length > 3", 'Notizen schmal');
+  pruefe(!(await p.js(UEBERLAUF)), 'Notizen ohne waagrechten Überlauf (schmal)');
+  await p.klick('.nz-umschalter [data-bereich="links"]', 'schmal: „Dateien“ angetippt');
+  const wzs = await p.js(WERKZEUGLEISTE);
+  pruefe(wzs.zeilen === 1, `Werkzeugleiste schmal in einer Zeile (${wzs.zeilen} Zeilen, Knöpfe ${wzs.einzeln} = ${wzs.breite} von ${wzs.platz} px)`);
+  await p.klick('.nz-umschalter [data-bereich="mitte"]', 'schmal: zurück zur Notiz');
+  await p.gehe(url + '/', "!!document.querySelector('a.kachel[href=\"/notizen#fragen\"]')", 'Übersicht schmal');
+  await p.klick('a.kachel[href="/notizen#fragen"]', 'Kachel „Fragen an die KI“ angetippt');
+  await p.bis("location.pathname === '/notizen' && !!document.querySelector('#nz-ansicht .nz-frage-feld')", 'Fragen schmal über die Kachel');
+  await warte(400);
+  pruefe(!(await p.js(UEBERLAUF)), 'Fragen ohne waagrechten Überlauf (schmal)');
+  await p.foto('11-fragen-handy.png');
+}
+
 async function hauptlauf() {
   const basis = await mkdtemp(path.join(os.tmpdir(), 'fah-ablage-demo-'));
   const profil = await mkdtemp(path.join(os.tmpdir(), 'fah-ablage-chrome-'));
@@ -165,101 +356,9 @@ async function hauptlauf() {
     await p.bis("location.pathname === '/' && document.readyState === 'complete'", 'Übersicht nach Anmeldung');
     pruefe(true, 'Anmeldung über das Formular');
 
-    console.log('→ Übersicht');
-    await p.bis("document.body.innerText.includes('abgelegt')", 'Kacheln der Übersicht');
-    await p.bis("Array.from(document.querySelectorAll('main img')).every(i => i.complete && i.naturalWidth > 0)", 'Vorschauen der Übersicht geladen', 60_000);
-    pruefe(await p.js("document.body.innerText.includes('Beitragsbescheid')"), 'zuletzt abgelegte Dokumente sichtbar');
-    pruefe(await p.js("!!document.querySelector('a.kachel[href=\"/notizen#fragen\"]')"), 'Kachel „Fragen an die KI“ auf der Übersicht');
-    pruefe(!(await p.js(UEBERLAUF)), 'kein waagrechter Überlauf (breit)');
-    await p.foto('1-uebersicht.png');
-
-    console.log('→ Dokumente (Tabelle)');
-    await p.gehe(url + '/dokumente', "document.querySelectorAll('table tbody tr').length > 0", 'Dokumententabelle');
-    const zeilen = await p.js("document.querySelectorAll('table tbody tr').length");
-    pruefe(zeilen >= 15, `Tabelle zeigt ${zeilen} Dokumente`);
-    await p.foto('2-dokumente.png');
-
-    console.log('→ Dokumente (Kacheln mit Vorschau)');
-    await p.gehe(url + '/dokumente?ansicht=kacheln', "document.querySelectorAll('img').length > 3", 'Kachelansicht');
-    await p.bis("Array.from(document.querySelectorAll('main img')).filter(i => i.complete && i.naturalWidth > 0).length >= 8", 'Vorschaubilder geladen', 60_000);
-    pruefe(true, 'Vorschaubilder der PDFs geladen');
-    await p.foto('3-kacheln.png');
-
-    console.log('→ Ein Dokument');
-    const dokLink = await p.js("(document.querySelector('a[href^=\"/dokument/\"]') || {}).href || ''");
-    pruefe(!!dokLink, 'Link auf ein Dokument gefunden');
-    await p.gehe(dokLink, "document.querySelector('form') && document.body.innerText.includes('Absender')", 'Dokumentansicht');
-    pruefe(await p.js("!!document.querySelector('iframe.vorschau-rahmen')"), 'PDF in der Dokumentansicht eingebettet');
-    await warte(2500);                                  // PDF-Betrachter im Rahmen baut sich auf
-    await p.foto('4-dokument.png');
-
-    console.log('→ Absender');
-    await p.gehe(url + '/absender', "document.body.innerText.includes('Musterfirma')", 'Absenderliste');
-    await p.foto('5-absender.png');
-
-    console.log('→ Unsicher');
-    const dokIds = "new Set(Array.from(document.querySelectorAll('main a[href^=\\'/dokument/\\']')).map(a => a.getAttribute('href').split('?')[0])).size";
-    await p.gehe(url + '/dokumente?unsicher=1', `${dokIds} > 0`, 'nur unsichere');
-    pruefe((await p.js(dokIds)) === 2, 'zwei unsichere Dokumente');
-
-    console.log('→ Notizen: Notiz lesen');
-    await p.gehe(url + '/notizen', "document.querySelectorAll('#nz-baum .nz-zeile').length > 3", 'Notizen-Baum');
-    await p.klick('#nz-baum .nz-zeile[data-pfad="Steuer 2026.md"]', 'Notiz „Steuer 2026“ im Baum angeklickt');
-    await p.bis("document.querySelector('#nz-ansicht')?.innerText.includes('Belege')", 'Notiz im Lesemodus');
-    pruefe(await p.js("document.querySelector('#nz-ansicht').innerText.includes('Einkommensteuerbescheid 2025')"), 'Link auf ein Dokument wird mit Titel gezeigt');
-    pruefe(await p.js("(document.querySelector('#nz-rechts')?.innerText || '').includes('Willkommen')"), 'Rückverweis von „Willkommen“ rechts');
-    pruefe(!(await p.js(UEBERLAUF)), 'kein waagrechter Überlauf (breit)');
-    const wz = await p.js(WERKZEUGLEISTE);
-    pruefe(wz.zeilen === 1, `Werkzeugleiste der Notizen in einer Zeile (${wz.zeilen} Zeilen, Knöpfe ${wz.einzeln} = ${wz.breite} von ${wz.platz} px)`);
-    await p.foto('7-notizen.png');
-
-    console.log('→ Notizen: Bearbeiten');
-    await p.klick('#nz-ansicht button[data-modus="bearbeiten"]', 'auf „Bearbeiten“ umgeschaltet');
-    await p.bis("!!document.querySelector('#nz-ansicht textarea, #nz-ansicht [contenteditable=true]')", 'Editor offen');
-    await p.foto('8-notiz-bearbeiten.png');
-    await p.klick('#nz-ansicht button[data-modus="lesen"]', 'zurück auf „Lesen“');
-
-    console.log('→ Notizen: Graph');
-    await p.klick('.nz-wz[data-aktion="graph"]', 'Graph geöffnet');
-    await p.bis("!!document.querySelector('#nz-ansicht canvas')", 'Graph-Zeichenfläche');
-    await warte(4000);                                  // Anordnung kommt zur Ruhe
-    await p.foto('9-graph.png');
-
-    console.log('→ Notizen: Fragen an die KI (Schein-KI der Demo)');
-    await p.klick('.nz-wz[data-aktion="fragen"]', 'Tab „Fragen“ über den Knopf geöffnet');
-    await p.bis("!!document.querySelector('#nz-ansicht .nz-frage-feld')", 'Fragefeld');
-    await p.klick('#nz-rechts [data-beispiel]', 'Beispielfrage rechts übernommen');
-    pruefe((await p.js("document.querySelector('.nz-frage-feld').value")).includes('Nachzahlung'), 'Beispiel steht im Fragefeld');
-    await p.js("document.querySelector('.nz-frage-form').requestSubmit(), true");
-    await p.bis("/Antwort (vom GPU-PC|der KI auf dem NAS) nach/.test(document.querySelector('.nz-frage-status')?.innerText || '')", 'Antwort fertig', 30_000);
-    const quellen = await p.js("document.querySelectorAll('.nz-frage-quellen li').length");
-    pruefe(quellen >= 2, `${quellen} Quellen unter der Antwort`);
-    pruefe(await p.js("document.querySelectorAll('.nz-frage-antwort a.nz-link.dok').length >= 2"), '[Q…] in der Antwort sind Links auf das Dokument');
-    pruefe(await p.js("document.querySelector('.nz-frage-antwort strong')?.innerText.includes('112,30')"), 'Markdown der Antwort dargestellt');
-    pruefe(await p.js("!document.querySelector('.nz-frage-form button').disabled"), 'Fragen-Knopf nach der Antwort wieder frei');
-    pruefe(!(await p.js(UEBERLAUF)), 'kein waagrechter Überlauf (breit)');
-    await p.foto('10-fragen.png');
-    await p.klick('.nz-frage-antwort a.nz-link.dok', 'Quelle aus der Antwort angeklickt');
-    await p.bis("document.querySelector('#nz-tabs [aria-selected=true]')?.innerText.includes('Nebenkostenabrechnung')", 'Dokument-Tab der Quelle');
-    pruefe(await p.js("document.querySelectorAll('#nz-tabs .nz-tab').length >= 3"), 'Fragen-Tab bleibt offen, Quelle öffnet daneben');
-
-    console.log('→ Handy (390 px)');
-    await p.groesse(390, 844, true);
-    await p.gehe(url + '/', "document.body.innerText.includes('abgelegt')", 'Übersicht schmal');
-    pruefe(!(await p.js(UEBERLAUF)), 'Übersicht ohne waagrechten Überlauf (schmal)');
-    await p.foto('6-handy.png');
-    await p.gehe(url + '/notizen', "document.querySelectorAll('#nz-baum .nz-zeile').length > 3", 'Notizen schmal');
-    pruefe(!(await p.js(UEBERLAUF)), 'Notizen ohne waagrechten Überlauf (schmal)');
-    await p.klick('.nz-umschalter [data-bereich="links"]', 'schmal: „Dateien“ angetippt');
-    const wzs = await p.js(WERKZEUGLEISTE);
-    pruefe(wzs.zeilen === 1, `Werkzeugleiste schmal in einer Zeile (${wzs.zeilen} Zeilen, Knöpfe ${wzs.einzeln} = ${wzs.breite} von ${wzs.platz} px)`);
-    await p.klick('.nz-umschalter [data-bereich="mitte"]', 'schmal: zurück zur Notiz');
-    await p.gehe(url + '/', "!!document.querySelector('a.kachel[href=\"/notizen#fragen\"]')", 'Übersicht schmal');
-    await p.klick('a.kachel[href="/notizen#fragen"]', 'Kachel „Fragen an die KI“ angetippt');
-    await p.bis("location.pathname === '/notizen' && !!document.querySelector('#nz-ansicht .nz-frage-feld')", 'Fragen schmal über die Kachel');
-    await warte(400);
-    pruefe(!(await p.js(UEBERLAUF)), 'Fragen ohne waagrechten Überlauf (schmal)');
-    await p.foto('11-fragen-handy.png');
+    if (!NUR_PRAXIS) await rundgang(p, url);
+    await p.groesse(BREITE);
+    await praxistest(p, url, basis);
   } finally {
     if (browser) await browser.ende();
     if (demo) await demo.ende();

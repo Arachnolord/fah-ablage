@@ -10,6 +10,8 @@ import threading
 import time
 from pathlib import Path
 
+import volltext
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS dokumente(
     id INTEGER PRIMARY KEY,
@@ -81,6 +83,7 @@ _NACHRUESTEN = (("dokumente", "ordner", "TEXT NOT NULL DEFAULT ''"),
 def _fts_anfrage(text: str) -> str:
     woerter = re.findall(r"\w+", text or "", flags=re.UNICODE)
     return " AND ".join(f'"{w}"*' for w in woerter[:12])
+
 
 
 _SPALTEN = {"datum": "d.datum", "titel": "d.titel COLLATE NOCASE", "absender": "d.absender COLLATE NOCASE",
@@ -170,16 +173,33 @@ class Db:
         r = self._alle("SELECT text FROM volltext WHERE rowid=?", (id,))
         return r[0]["text"] if r else ""
 
-    def volltext_rang(self, woerter: list[str], limit: int = 3) -> list[dict]:
-        """Für KI-Fragen (2.1): abgelegte Dokumente, die IRGENDEIN Stichwort enthalten, nach Rang (bm25) – mit Text."""
-        woerter = [w for w in woerter if re.fullmatch(r"\w+", w or "")][:12]
-        if not woerter:
+    def volltext_rang(self, woerter: list[str], limit: int = 3, mit_text: bool = True) -> list[dict]:
+        """Für KI-Fragen (2.1): abgelegte Dokumente, die IRGENDEIN Stichwort enthalten, nach Rang (bm25).
+        Ohne Text (2.2.1) für große Kandidatenlisten – den Text holen dann nur die gewählten (`text`)."""
+        q = volltext.oder_anfrage(woerter)
+        if not q:
             return []
-        q = " OR ".join(f'"{w}"*' for w in woerter)
+        spalten = "d.*, v.text AS text" if mit_text else "d.id, d.titel, d.absender, d.datum"
         return self._alle(
-            "SELECT d.*, v.text AS text FROM volltext v JOIN dokumente d ON d.id = v.rowid "
+            f"SELECT {spalten} FROM volltext v JOIN dokumente d ON d.id = v.rowid "
             "WHERE volltext MATCH ? AND d.status='abgelegt' ORDER BY bm25(volltext, 1.0, 4.0, 2.0) LIMIT ?",
             (q, int(limit)))
+
+    def volltext_ids(self, woerter: list[str]) -> set[int]:
+        """IDs der abgelegten Dokumente mit einem der Wörter (Wortanfang) – zum Zählen, wie viel einer Frage trifft."""
+        q = volltext.oder_anfrage(woerter)
+        if not q:
+            return set()
+        return {r["id"] for r in self._alle("SELECT d.id FROM volltext v JOIN dokumente d ON d.id = v.rowid "
+                                            "WHERE volltext MATCH ? AND d.status='abgelegt'", (q,))}
+
+    def kennt_praefix(self, praefix: str) -> bool:
+        with self._lock:
+            return volltext.kennt_praefix(self._c, praefix)
+
+    def endend_auf(self, wort: str, n: int = 10) -> list[str]:
+        with self._lock:
+            return volltext.endend_auf(self._c, wort, n)
 
     def gibt_sha(self, sha: str) -> int | None:
         r = self._alle("SELECT id FROM dokumente WHERE sha256=?", (sha,))

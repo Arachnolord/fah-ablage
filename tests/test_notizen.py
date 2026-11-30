@@ -324,8 +324,13 @@ import fragen  # noqa: E402
 
 
 def test_stichwoerter_und_ausschnitt():
-    assert fragen.stichwoerter("Wie hoch war die Nachzahlung der Nebenkosten 2025?") == ["hoch", "nachzahlung", "nebenkosten", "2025"]
+    assert fragen.stichwoerter("Wie hoch war die Nachzahlung der Nebenkosten 2025?") == ["nachzahlung", "nebenkosten", "2025"]
     assert fragen.stichwoerter("was ist das?") == []
+    # Fragewörter sind keine Suchwörter (live 30.11.: „hoch“ allein traf 70 Briefe)
+    assert fragen.stichwoerter("Wann kam der letzte Steuerbescheid?") == ["steuerbescheid"]
+    assert fragen.will_neueste("Was steht in meiner letzten Gehaltsabrechnung?")
+    assert fragen.will_neueste("Wie hoch ist der aktuelle Abschlag?") and fragen.will_neueste("Was kam zuletzt vom Finanzamt?")
+    assert not fragen.will_neueste("Wie hoch war die Nebenkostenabrechnung 2023?")
     text = ("Vorspann " * 200) + "Die Nachzahlung beträgt 112,30 Euro. " + ("Nachspann " * 200)
     a = fragen.ausschnitt(text, ["nachzahlung"], 400)
     assert "Nachzahlung beträgt 112,30" in a and len(a) <= 420 and a.startswith(" …")
@@ -435,6 +440,47 @@ def test_quellen_budget_und_abwechselnd(tresor):
     qs = fragen.quellen_suchen("Stromzähler Strom", t, u["db"])
     assert sum(len(q.text) for q in qs) <= fragen.MAX_QUELLEN_ZEICHEN
     assert [q.typ for q in qs][:2] == ["notiz", "dok"] and len({q.nr for q in qs}) == len(qs)
+
+
+
+# ── 2.2.1: Praxistest – „letzte“ heißt die neueste, zusammengesetzte Wörter werden gefunden ───────────────────────
+
+def test_letzte_heisst_neueste(tresor):
+    """Live 30.11.: 138 Lohnzettel über 9 Jahre, der neueste stand nach Rang auf Platz 115 – die KI am NAS liest 3."""
+    u, t = tresor, tresor["t"]
+    for monat, tag in [("Mai", "2019-05-28"), ("Oktober", "2026-10-28"), ("Juni", "2021-06-28"), ("August", "2026-08-28"),
+                       ("Januar", "2018-01-29"), ("September", "2026-09-28"), ("März", "2020-03-27")]:
+        _dok(u["db"], u["archiv"], titel=f"Gehaltsabrechnung {monat} {tag[:4]}", absender="Musterfirma GmbH", datum=tag)
+    qs = fragen.quellen_suchen("Was steht in meiner letzten Gehaltsabrechnung?", t, u["db"])
+    assert [q.titel for q in qs] == ["Gehaltsabrechnung Oktober 2026", "Gehaltsabrechnung September 2026",
+                                     "Gehaltsabrechnung August 2026"]
+    # ohne „letzte“: wer mehr Wörter der Frage trifft, kommt zuerst
+    qs = fragen.quellen_suchen("Gehaltsabrechnung März 2020", t, u["db"])
+    assert qs[0].titel == "Gehaltsabrechnung März 2020"
+
+
+def test_zusammengesetzte_woerter(tresor):
+    """Live 30.11.: „Krankenkassenbeitrag“, „Mobilfunkvertrag“ fanden 0 Briefe – die Briefe schreiben die Wörter anders."""
+    u, t = tresor, tresor["t"]
+    steuer = _dok(u["db"], u["archiv"], titel="Einkommensteuerbescheid 2025", absender="Finanzamt Musterstadt")
+    funk = _dok(u["db"], u["archiv"], titel="Vertragsbestätigung Mobilfunk", absender="Beispiel Mobilfunk GmbH")
+    _dok(u["db"], u["archiv"], titel="Mietvertrag Wohnung", absender="Hausverwaltung Beispiel")
+    kasse = _dok(u["db"], u["archiv"], titel="Beitragsbescheid 2027", absender="Musterkasse Krankenkasse")
+    _dok(u["db"], u["archiv"], titel="Rechnung", absender="Telekom")
+    finde = lambda frage: [q.ziel for q in fragen.quellen_suchen(frage, t, u["db"]) if q.typ == "dok"]
+    assert finde("Wann kam der letzte Steuerbescheid?") == [str(steuer)]          # Einkommen|steuerbescheid
+    assert finde("Was kostet der Mobilfunkvertrag im Monat?")[:1] == [str(funk)]  # Mobilfunk + Vertrag vor Mietvertrag
+    assert finde("Wie hoch ist mein Krankenkassenbeitrag ab 2027?")[:1] == [str(kasse)]
+    assert finde("Was weiß der Wetterbericht?") == []                              # unbekannt bleibt unbekannt
+    # Links in Notizen gehen als Klartext an die KI
+    assert fragen.klartext(f"Zur [[dok:{steuer}|2026-06-03 Einkommensteuerbescheid 2025]] und [[Haus/Heizung#Wartung]], "
+                           f"![[foto.png]] [[dok:{funk}]]") == ("Zur 2026-06-03 Einkommensteuerbescheid 2025 und Haus/Heizung, "
+                                                               "foto.png Dokument")
+    # auch in den Notizen
+    _schreibe(u, "Auto.md", "Kfz-Versicherung: Beitrag 389,40 Euro im Jahr")
+    _schreibe(u, "Urlaub.md", "Ostsee im Juni")
+    assert [q.ziel for q in fragen.quellen_suchen("Wie hoch ist der Versicherungsbeitrag?", t, u["db"])
+            if q.typ == "notiz"] == ["Auto.md"]                                     # Versicherung(s) + Beitrag
 
 
 # ── 2.2: schneller über den GPU-PC ───────────────────────────────────────────────────────────────────────────────

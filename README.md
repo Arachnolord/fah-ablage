@@ -63,14 +63,18 @@ Fragen an die KI.
 - **Notizen (seit 2.0):** Notiz-Tresor wie in Obsidian – Markdown-Dateien in `Dokumente/Notizen` auf dem NAS
   (auch im Finder les- und änderbar). Drei Spalten: Dateibaum (Notizen + Dokumente der Ablage nach Art/Absender),
   Tabs mit Lesen/Bearbeiten (⌘E), rechts Rückverweise, ausgehende Links, Tags, Gliederung. `[[Name]]` verlinkt
-  Notizen, `[[dok:123|…]]` Dokumente der Ablage (Vorschläge nach `[[`), `![[Bild.png]]` bettet Bilder ein
+  Notizen, `[[dok:123|…]]` Dokumente der Ablage (Vorschläge nach `[[`; ein Klick öffnet das Dokument im Tab daneben),
+  `![[Bild.png]]` bettet Bilder ein
   (einfügen/hineinziehen → `Anhänge/`), `#tag`, `- [ ]` Aufgaben, `> [!note]` Kästen. Umbenennen/Verschieben zieht
   alle Links mit. Graph-Ansicht: jede Datei ein Punkt – alle Dokumente der Ablage von Anfang an (als Sterne um ihren Absender), neue kommen von selbst dazu (abschaltbar unter „Ansicht“). Schnell öffnen ⌘O,
   Suche ⌘⇧F, neue Notiz Alt+N. Speichert automatisch; Änderungen von außen werden übernommen, Konflikte gemeldet.
   Gelöschtes liegt in `Notizen/.papierkorb`. Als App: im Browser „Zum Home-Bildschirm“ bzw. „Als App installieren“.
 - **Fragen an die KI (seit 2.1):** In den Notizen „✦ Fragen“ (oder Kachel auf der Übersicht). Die App sucht zu den
   Wörtern der Frage die passendsten Notizen und Dokumente (je höchstens 3, zusammen höchstens 4000 Zeichen, nur Quellen mit einem inhaltlichen Treffer –
-  eine Jahreszahl allein reicht nicht) und gibt sie als Quellen [Q1] … an die lokale KI. Die Antwort kommt Stück für Stück,
+  eine Jahreszahl allein reicht nicht) und gibt sie als Quellen [Q1] … an die lokale KI. Seit 2.2.1 zählen auch
+  zusammengesetzte Wörter („Steuerbescheid“ findet den Einkommensteuerbescheid, „Mobilfunkvertrag“ den Brief mit
+  „Mobilfunk“ und „Vertrag“), wer mehr Wörter der Frage trifft, kommt zuerst, und „letzte“, „aktuelle“ oder „zuletzt“
+  nehmen die neuesten Briefe. Die Antwort kommt Stück für Stück,
   stützt sich nur auf diese Quellen und verweist auf sie. Nichts verlässt das NAS, nichts wird gespeichert (nur die Anzahl
   der Fragen für die Kachel). Auf dem NAS (2 Kerne) dauert eine Antwort meist 2–5 Minuten – gemessen: ~12 Token/s Einlesen, ~2 Token/s Schreiben; die
   Quellen sind deshalb auf 4000 Zeichen begrenzt. Eine Frage nach der anderen.

@@ -18,6 +18,7 @@ import json
 import re
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from itertools import zip_longest
 from datetime import date
@@ -146,6 +147,15 @@ mit muss musste nach nicht noch nun nur ob oder ohne sein seine sich sie sind so
 unser unter viel vom von vor war waren warum was weil welche welcher welches wenn wer werden wie wieviel wieviele
 viele wird wo woher wohin wurde wurden zu zum zur zwischen sag sage zeig zeige finde gefunden steht stehen
 denn eigentlich genau gerade schon sehr letzte letzten letzter letztes nächste nächsten
+hoch hohe hoher hohen hohes wann kam kamen kommt groß große großer gross lang lange teuer wem wen wessen wieso weshalb
+welchem welchen weiß weiss fürs vorm übers neueste neuesten neuester neuestes aktuell aktuelle aktuellen aktueller
+aktuelles jüngste jüngsten jüngster zuletzt zuletzte erste ersten erster bekam bekommen bekomme
+""".split())
+# „die letzte Gehaltsabrechnung“ heißt die neueste – nicht die mit dem besten Suchrang (live 30.11.2026: 138 Lohnzettel über
+# 9 Jahre, der neueste stand nach Rang auf Platz 115; die KI am NAS liest 3)
+NEUESTE = set("""
+letzte letzten letzter letztes neueste neuesten neuester neuestes aktuell aktuelle aktuellen aktueller aktuelles
+jüngste jüngsten jüngster zuletzt
 """.split())
 
 SYSTEM = ("Du beantwortest Fragen zu den privaten Notizen und Dokumenten des Nutzers. Nutze ausschließlich die "
@@ -165,6 +175,101 @@ def stichwoerter(frage: str) -> list[str]:
     return aus[:10]
 
 
+def will_neueste(frage: str) -> bool:
+    """Fragt die Frage nach dem neuesten Brief („letzte“, „aktuelle“, „zuletzt“ …)?"""
+    return any(w in NEUESTE for w in re.findall(r"\w+", (frage or "").lower(), flags=re.UNICODE))
+
+
+def falten(s: str) -> str:
+    """So, wie der Volltextindex Wörter speichert: klein, ohne Akzente („März“ → „marz“)."""
+    return "".join(c for c in unicodedata.normalize("NFKD", (s or "").lower()) if not unicodedata.combining(c))
+
+
+@dataclass
+class Gruppe:
+    """Was im Index für EIN Wort der Frage zählt: das Wort selbst (als Wortanfang), längere Wörter des Bestands, die
+    darauf enden („steuerbescheid“ → „einkommensteuerbescheid“) – oder, wenn es das Wort so nicht gibt, ein Teil davon
+    („mobilfunkvertrag“ → „mobilfunk“ + „vertrag“, dann je mit halbem Gewicht)."""
+    begriffe: list[str]
+    gewicht: float = 1.0
+    zahl: bool = False
+
+
+MIN_ZERLEGEN, MIN_KOPF, MIN_VORN = 8, 4, 3
+
+
+def _vorderteil(vorn: str, index) -> str | None:
+    """„krankenkassen“ → „krankenkasse“: das Bestimmungswort, auch ohne Fugen-s/-n/-en/-es/-e."""
+    kandidaten = [vorn]
+    if vorn[-1:] in ("s", "n", "e"):
+        kandidaten.append(vorn[:-1])
+    if vorn[-2:] in ("en", "es"):
+        kandidaten.append(vorn[:-2])
+    return next((k for k in kandidaten if len(k) >= MIN_VORN and index.kennt_praefix(k)), None)
+
+
+def suchgruppen(woerter: list[str], index) -> list[Gruppe]:
+    """Wörter der Frage → Suchgruppen für einen Index (Notizen oder Ablage, je eigener Wortschatz)."""
+    aus = []
+    for roh in woerter:
+        w = falten(roh)
+        if w.isdigit():
+            aus.append(Gruppe([w], 1.0, True))
+            continue
+        begriffe = [w]
+        if len(w) >= 6:
+            begriffe += index.endend_auf(w, 10)
+        if len(begriffe) > 1 or len(w) < MIN_ZERLEGEN or index.kennt_praefix(w):
+            aus.append(Gruppe(begriffe))
+            continue
+        # Das Wort gibt es so nicht: das längste bekannte Grundwort hinten, dazu das Bestimmungswort vorn
+        for i in range(MIN_VORN, len(w) - MIN_KOPF + 1):
+            kopf = w[i:]
+            if index.kennt_praefix(kopf):
+                vorn = _vorderteil(w[:i], index)
+                aus.append(Gruppe([kopf], 0.5))
+                if vorn:
+                    aus.append(Gruppe([vorn], 0.5))
+                break
+        else:
+            aus.append(Gruppe(begriffe))          # nichts Bekanntes: findet eben nichts
+    return aus
+
+
+_LINK_ANZEIGE = re.compile(r"!?\[\[[^\]|\n]*\|([^\]\n]*)\]\]")
+_LINK = re.compile(r"!?\[\[([^\]\n]*)\]\]")
+
+
+def klartext(text: str) -> str:
+    """Notiz-Links für die KI lesbar: [[dok:12|2026-06-20 Nebenkosten]] → „2026-06-20 Nebenkosten“, [[Haus#Heizung]] → „Haus“.
+    Sonst schreibt die KI womöglich „dok:12“ in die Antwort."""
+    text = _LINK_ANZEIGE.sub(lambda m: m[1].strip(), text or "")
+    return _LINK.sub(lambda m: "Dokument" if re.fullmatch(r"dok:\d+", m[1].strip()) else m[1].split("#")[0].strip(), text)
+
+
+def _alle_begriffe(gruppen: list[Gruppe]) -> list[str]:
+    return list(dict.fromkeys(b for g in gruppen for b in g.begriffe))
+
+
+def _ordnen(kandidaten: list[dict], schluessel, gruppen: list[Gruppe], ids_fn, neueste: bool = False) -> list[dict]:
+    """Kandidaten (nach Suchrang) neu ordnen: wer mehr Wörter der Frage trifft, zuerst; bei gleich vielen auf Wunsch
+    („letzte“) der neueste Brief, sonst der Suchrang. Nur eine Jahreszahl getroffen zählt nicht, wenn die Frage mehr
+    hergibt – sonst kämen zu „Nebenkosten 2025“ alle Briefe aus 2025 mit (langsamer und ablenkend für die KI)."""
+    punkte: dict = {}
+    inhalt: set = set()
+    for g in gruppen:
+        for k in ids_fn(g.begriffe):
+            punkte[k] = punkte.get(k, 0.0) + g.gewicht
+            if not g.zahl:
+                inhalt.add(k)
+    mit_inhalt = any(not g.zahl for g in gruppen)
+    aus = [k for k in kandidaten if not mit_inhalt or schluessel(k) in inhalt]
+    if neueste:
+        aus.sort(key=lambda k: k.get("datum") or "", reverse=True)     # stabil: bei gleichem Datum bleibt der Rang
+    aus.sort(key=lambda k: -punkte.get(schluessel(k), 0.0))
+    return aus
+
+
 def ausschnitt(text: str, woerter: list[str], max_zeichen: int = MAX_JE_QUELLE) -> str:
     """Die Stellen eines Textes mit den meisten Stichwörtern, in ursprünglicher Reihenfolge, höchstens max_zeichen."""
     text = (text or "").strip()
@@ -179,8 +284,9 @@ def ausschnitt(text: str, woerter: list[str], max_zeichen: int = MAX_JE_QUELLE) 
         schnitt = schnitt if schnitt > STUECK // 2 else STUECK
         stuecke.append(rest[:schnitt])
         rest = rest[schnitt:]
-    klein = [s.lower() for s in stuecke]
-    wertung = [sum(k.count(w) for w in woerter) for k in klein]
+    klein = [falten(s) for s in stuecke]
+    gefaltet = [falten(w) for w in woerter]
+    wertung = [sum(k.count(w) for w in gefaltet) for k in klein]
     reihenfolge = sorted(range(len(stuecke)), key=lambda i: (-wertung[i], i))
     gewaehlt, laenge = [], 0
     for i in reihenfolge:
@@ -211,34 +317,28 @@ class Quelle:
         return {"nr": self.nr, "typ": self.typ, "ziel": self.ziel, "titel": self.titel, "info": self.info}
 
 
-def _trifft(woerter: list[str], *texte: str) -> bool:
-    """Trifft eine Quelle ein inhaltliches Stichwort? Nur eine Jahreszahl reicht nicht, wenn die Frage mehr hergibt –
-    sonst kämen zu „Nebenkosten 2025“ alle Briefe aus 2025 mit (langsamer und ablenkend für die KI)."""
-    inhalt = [w for w in woerter if not w.isdigit()]
-    if not inhalt:
-        return True
-    klein = " ".join(texte).lower()
-    return any(w in klein for w in inhalt)
-
-
 def quellen_suchen(frage: str, notizen, db, rechner: Rechner | None = None) -> list[Quelle]:
     """Die passendsten Notizen und Dokumente zur Frage, mit Ausschnitt, gekürzt auf das Zeichen-Budget des Rechners."""
     r = rechner or nas_rechner("")
     woerter = stichwoerter(frage)
     if not woerter:
         return []
+    neueste = will_neueste(frage)
     notizen_q: list[Quelle] = []
-    notiz_treffer = [n for n in notizen.volltext_rang(woerter, r.max_notizen * 4) if _trifft(woerter, n["name"], n["text"])]
-    for n in notiz_treffer[:r.max_notizen]:
-        notizen_q.append(Quelle(0, "notiz", n["pfad"], n["name"], "", ausschnitt(n["text"], woerter, r.max_je_quelle)))
-    dok_treffer = [d for d in db.volltext_rang(woerter, r.max_dokumente * 4)
-                   if _trifft(woerter, d.get("titel") or "", d.get("absender") or "", d.get("text") or "")]
+    gruppen = suchgruppen(woerter, notizen)
+    begriffe = _alle_begriffe(gruppen)
+    treffer = _ordnen(notizen.volltext_rang(begriffe, 200), lambda n: n["pfad"], gruppen, notizen.volltext_ids)
+    for n in treffer[:r.max_notizen]:
+        notizen_q.append(Quelle(0, "notiz", n["pfad"], n["name"], "", ausschnitt(klartext(n["text"]), woerter + begriffe, r.max_je_quelle)))
+    gruppen = suchgruppen(woerter, db)
+    begriffe = _alle_begriffe(gruppen)
+    treffer = _ordnen(db.volltext_rang(begriffe, 1000, mit_text=False), lambda d: d["id"], gruppen, db.volltext_ids, neueste)
     dok_q: list[Quelle] = []
-    for d in dok_treffer[:r.max_dokumente]:
+    for d in treffer[:r.max_dokumente]:
         tag = d.get("datum") or ""
         info = " · ".join(x for x in (d.get("absender") or "", _datum_de(tag)) if x)
         dok_q.append(Quelle(0, "dok", str(d["id"]), d.get("titel") or "Dokument", info,
-                            ausschnitt(d.get("text") or "", woerter, r.max_je_quelle)))
+                            ausschnitt(db.text(d["id"]) or "", woerter + begriffe, r.max_je_quelle)))
     # abwechselnd Notiz und Dokument – sonst bliebe bei knappem Budget für die Briefe nichts übrig
     funde = [q for paar in zip_longest(notizen_q, dok_q) for q in paar if q]
     aus, summe = [], 0
