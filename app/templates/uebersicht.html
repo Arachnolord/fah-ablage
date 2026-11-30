@@ -29,6 +29,11 @@
     <span class="kachel-name">Notizen</span>
     <span class="kachel-info">{% if nz.zuletzt %}zuletzt: {{ nz.zuletzt[0].name }}{% else %}erste Notiz anlegen{% endif %}{% if nz.links %} · {{ nz.links }} Links{% endif %}</span>
   </a>
+  <a class="kachel" href="/notizen#fragen" title="Fragen an Notizen und Dokumente – die KI läuft lokal">
+    <span class="kachel-zahl">{{ fragen_n }}</span>
+    <span class="kachel-name">Fragen an die KI</span>
+    <span class="kachel-info">{% if fragen_n %}beantwortet · neue Frage stellen{% else %}Notizen und Dokumente fragen – lokal{% endif %}</span>
+  </a>
   {% endif %}
   <a class="kachel" href="/doppelte">
     <span class="kachel-zahl" data-feld="dubletten">{{ zahlen.dubletten }}</span>

@@ -631,6 +631,7 @@
     if (typ === "notiz") return basis(ziel);
     if (typ === "datei") return dateiname(ziel);
     if (typ === "graph") return "Graph";
+    if (typ === "frage") return "Fragen";
     const d = S.I && S.I.dokId[ziel];
     return d ? d.titel : "Dokument";
   }
@@ -644,7 +645,7 @@
   function tabsZeigen() {
     TABS.textContent = "";
     S.tabs.forEach((t, i) => {
-      const zeichen = t.typ === "graph" ? "◎ " : t.typ === "dok" ? "📄 " : t.typ === "datei" ? "🖼 " : "";
+      const zeichen = t.typ === "graph" ? "◎ " : t.typ === "frage" ? "✦ " : t.typ === "dok" ? "📄 " : t.typ === "datei" ? "🖼 " : "";
       TABS.append(el("div", {
         klasse: "nz-tab", role: "tab", tabindex: i === S.aktiv ? "0" : "-1", "aria-selected": String(i === S.aktiv),
         title: t.typ === "notiz" ? t.ziel : t.titel, daten: { i: String(i) },
@@ -707,7 +708,7 @@
       const tab = neuerTab(typ, ziel), jetzt = aktiverTab();
       if (jetzt && jetzt.dirty) await speichern(jetzt);
       // Ungespeichertes nie wegwerfen: dann lieber einen neuen Tab daneben öffnen
-      if (!opt.neuerTab && jetzt && jetzt.typ !== "graph" && !jetzt.dirty) {
+      if (!opt.neuerTab && jetzt && jetzt.typ !== "graph" && jetzt.typ !== "frage" && !jetzt.dirty) {
         S.tabs[S.aktiv] = tab; i = S.aktiv;
       } else {
         S.tabs.splice(S.aktiv + 1, 0, tab); i = S.aktiv + 1;
@@ -820,6 +821,7 @@
       else if (t.typ === "dok") await dokZeigen(t, nr);
       else if (t.typ === "datei") await dateiZeigen(t, nr);
       else if (t.typ === "graph") graphZeigen(t);
+      else if (t.typ === "frage") frageZeigen(t);
     } catch (e) {
       if (nr !== zeigeNr) return;
       ANSICHT.textContent = "";
@@ -1157,7 +1159,8 @@
       el("div", { klasse: "aktionen" },
         el("button", { type: "button", daten: { aktion: "neu" }, text: "＋ Neue Notiz" }),
         el("button", { type: "button", klasse: "knopf zweit", daten: { aktion: "schnell" }, text: "⌕ Schnell öffnen" }),
-        el("button", { type: "button", klasse: "knopf zweit", daten: { aktion: "graph" }, text: "◎ Graph" })),
+        el("button", { type: "button", klasse: "knopf zweit", daten: { aktion: "graph" }, text: "◎ Graph" }),
+        el("button", { type: "button", klasse: "knopf zweit", daten: { aktion: "fragen" }, text: "✦ Fragen an die KI" })),
       zuletzt.length ? el("h2", { text: "Zuletzt bearbeitet" }) : null,
       zuletzt.length ? el("ul", { klasse: "nz-treffer-liste" }, zuletzt.map(n => el("li", null,
         el("button", { type: "button", daten: { oeffne: "notiz", ziel: n.pfad } }, el("span", { klasse: "nz-treffer-name", text: basis(n.pfad) }),
@@ -1180,9 +1183,137 @@
     ANSICHT.append(el("div", { klasse: "nz-blatt" }, innen));
   }
 
+  // ── Fragen an die KI (2.1) ───────────────────────────────────────────
+  // Verlauf nur für diese Sitzung im Browser; Frage und Antwort werden nirgends gespeichert.
+  const FRAGEN = { liste: [], laeuft: false, entwurf: "" };
+  function frageZeigen(t) {
+    const feld = el("textarea", { klasse: "nz-frage-feld", rows: "2", maxlength: "500", value: FRAGEN.entwurf,
+      placeholder: "z. B. Wie hoch war die Nachzahlung der Nebenkosten 2025?", "aria-label": "Deine Frage" });
+    feld.addEventListener("input", () => { FRAGEN.entwurf = feld.value; });
+    const knopf = el("button", { type: "submit", klasse: "knopf", disabled: FRAGEN.laeuft, text: FRAGEN.laeuft ? "Antwort kommt …" : "Fragen" });
+    const form = el("form", { klasse: "nz-frage-form" }, feld, knopf);
+    form.addEventListener("submit", ev => { ev.preventDefault(); frageStellen(feld.value); });
+    feld.addEventListener("keydown", ev => {
+      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
+    });
+    const liste = el("div", { klasse: "nz-frage-liste" });
+    FRAGEN.liste.slice().reverse().forEach(e => liste.append(eintragBauen(e)));
+    const innen = el("div", { klasse: "nz-blatt-innen nz-fragen" },
+      el("h1", { text: "Fragen an die KI" }),
+      el("p", { klasse: "hinweis", text: "ⓘ Frag in Alltagssprache. Die KI sucht passende Notizen und Dokumente und antwortet nur daraus – mit Quellen. Sie läuft auf dem NAS, nichts verlässt das Gerät. Eine Antwort dauert dort meist 2–5 Minuten (die KI rechnet auf 2 Kernen), länger, solange Dokumente eingelesen werden." }),
+      form, liste);
+    ANSICHT.append(kopfLeiste("Fragen an die KI"), el("div", { klasse: "nz-blatt" }, innen));
+    rechtsZeigen(t);
+    if (!FRAGEN.laeuft && !istSchmal()) feld.focus({ preventScroll: true });
+  }
+  function eintragBauen(e) {
+    const antwort = el("div", { klasse: "nz-lesen nz-frage-antwort", "aria-live": "polite" });
+    const quellen = el("div", { klasse: "nz-frage-quellen" });
+    e.knoten = { antwort, quellen };
+    eintragFuellen(e);
+    return el("section", { klasse: "nz-frage-eintrag" }, el("p", { klasse: "nz-frage-text", text: e.frage }), antwort, quellen);
+  }
+  // [Q2] der KI → echter Link auf die Quelle; eigene [[Links]] der KI gibt es nicht (sie würden sonst Notizen anlegen).
+  function mitQuellenLinks(text, quellen) {
+    const nachNr = {};
+    (quellen || []).forEach(q => { nachNr[q.nr] = q; });
+    return String(text).replace(/\[\[|\]\]/g, "").replace(/\[(Q\d{1,2}(?:\s*[,;]\s*Q\d{1,2})*)\]/g, (m, innen) =>
+      innen.split(/\s*[,;]\s*/).map(x => {
+        const q = nachNr[Number(x.slice(1))];
+        if (!q) return `[${x}]`;
+        return q.typ === "dok" ? `[[dok:${q.ziel}|Q${q.nr}]]` : `[[${String(q.ziel).replace(/\.md$/i, "")}|Q${q.nr}]]`;
+      }).join(" "));
+  }
+  function eintragFuellen(e) {
+    if (!e.knoten) return;
+    const { antwort, quellen } = e.knoten;
+    antwort.textContent = "";
+    if (e.text) antwort.innerHTML = md(mitQuellenLinks(e.text, e.quellen), -1);   // -1: Aufgaben nur ansehen, nicht abhaken
+    if (e.laeuft) {
+      const s = Math.round((Date.now() - e.start) / 1000);
+      const was = !e.quellen ? "Sucht passende Notizen und Dokumente …"
+        : e.text ? "schreibt …" : `Die KI liest ${e.quellen.length === 1 ? "eine Quelle" : e.quellen.length + " Quellen"} …`;
+      antwort.append(el("p", { klasse: "leer nz-frage-status", text: `${was} (${s} s)` }));
+    } else if (e.fehler) {
+      antwort.append(el("div", { klasse: "meldung fehler", text: e.fehler }));
+    } else if (e.sekunden) {
+      antwort.append(el("p", { klasse: "leer nz-frage-status", text: `Antwort der lokalen KI nach ${e.sekunden} s` }));
+    }
+    quellen.textContent = "";
+    if (e.quellen && e.quellen.length) {
+      quellen.append(el("h2", { text: "Quellen" }), el("ol", { klasse: "nz-treffer-liste" }, e.quellen.map(q => el("li", null,
+        el("button", { type: "button", daten: { oeffne: q.typ === "dok" ? "dok" : "notiz", ziel: q.ziel } },
+          el("span", { klasse: "nz-treffer-name", text: `Q${q.nr} · ${q.typ === "dok" ? "📄 " : ""}${q.titel}` }),
+          q.info ? el("span", { klasse: "nz-treffer-text", text: q.info }) : (q.typ === "notiz" && ordnerVon(q.ziel) ? el("span", { klasse: "nz-treffer-text", text: ordnerVon(q.ziel) }) : null))))));
+    }
+  }
+  async function frageStellen(roh) {
+    const frage = String(roh || "").trim();
+    if (FRAGEN.laeuft) return;
+    if (frage.length < 3) { meldung("Bitte eine Frage eingeben."); return; }
+    const e = { frage, text: "", quellen: null, fehler: "", laeuft: true, start: Date.now() };
+    FRAGEN.liste.push(e);
+    if (FRAGEN.liste.length > 20) FRAGEN.liste.shift();
+    FRAGEN.laeuft = true; FRAGEN.entwurf = "";
+    const neuZeigen = () => { const t = aktiverTab(); if (t && t.typ === "frage") ansichtZeigen(); };
+    neuZeigen();
+    const uhr = setInterval(() => eintragFuellen(e), 1000);
+    try {
+      const r = await fetch("/api/notizen/frage", { method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ frage }) });
+      if (!r.ok || !r.body) {
+        let m = `Die Frage ging gerade nicht (HTTP ${r.status}).`;
+        try { m = (await r.json()).fehler || m; } catch (x) { /* kein JSON */ }
+        throw new Error(m);
+      }
+      const leser = r.body.getReader(), dek = new TextDecoder();
+      let puffer = "";
+      for (;;) {
+        const { value, done } = await leser.read();
+        if (done) break;
+        puffer += dek.decode(value, { stream: true });
+        let i;
+        while ((i = puffer.indexOf("\n")) >= 0) {
+          const z = puffer.slice(0, i); puffer = puffer.slice(i + 1);
+          let d;
+          try { d = JSON.parse(z); } catch (x) { continue; }
+          if (d.quellen) e.quellen = d.quellen;
+          if (d.t) e.text += d.t;
+          if (d.fehler) e.fehler = d.fehler;
+          if (d.fertig) e.sekunden = d.sekunden || 0;
+          eintragFuellen(e);
+        }
+      }
+      if (!e.text && !e.fehler) e.fehler = "Keine Antwort bekommen – bitte noch einmal fragen.";
+    } catch (x) {
+      e.fehler = x.message || "Die Frage ging gerade nicht.";
+    } finally {
+      clearInterval(uhr);
+      e.laeuft = false; FRAGEN.laeuft = false;
+      neuZeigen();
+    }
+  }
+  RECHTS.addEventListener("click", ev => {
+    const b = ev.target.closest("[data-beispiel]");
+    if (!b) return;
+    FRAGEN.entwurf = b.dataset.beispiel;
+    const f = $(".nz-frage-feld", ANSICHT);
+    if (f) { f.value = FRAGEN.entwurf; f.focus(); }
+    if (istSchmal()) bereich("mitte");
+  });
+
   // ── Rechte Spalte ────────────────────────────────────────────────────
   function rechtsZeigen(t) {
     RECHTS.textContent = "";
+    if (t && t.typ === "frage") {
+      RECHTS.append(el("h2", { text: "So fragst du" }),
+        el("p", { klasse: "hinweis", text: "ⓘ Gesucht wird nach den Wörtern deiner Frage. Nenne, was im Brief oder in der Notiz steht – einen Absender, eine Art, ein Jahr oder einen Betrag." }),
+        el("ul", { klasse: "nz-frage-beispiele" },
+          ["Wie hoch war die Nachzahlung der Nebenkosten 2025?", "Was kostet der Mobilfunkvertrag im Monat?", "Welche Belege fehlen noch für die Steuer?"]
+            .map(b => el("li", null, el("button", { type: "button", daten: { beispiel: b }, text: b })))),
+        el("p", { klasse: "hinweis", text: "ⓘ Die Antwort stützt sich nur auf die gefundenen Quellen [Q1] … – ein Klick darauf öffnet sie." }));
+      return;
+    }
     if (!t || t.typ === "graph") {
       RECHTS.append(el("h2", { text: "Verweise" }),
         el("p", { klasse: "hinweis", text: "ⓘ Öffne eine Notiz oder ein Dokument – hier stehen dann alle Stellen, die darauf verweisen, die Links und die Gliederung." }));
@@ -1273,6 +1404,7 @@
       case "ordner": neuerOrdner(""); break;
       case "schnell": schnellOeffnen(); break;
       case "graph": oeffnen("graph", "graph", { neuerTab: true }); break;
+      case "fragen": oeffnen("frage", "frage", { neuerTab: true }); break;
       case "rechts": {
         const aus = !NZ.classList.contains("ohne-rechts");
         NZ.classList.toggle("ohne-rechts", aus); lokal.schreiben("rechts-aus", aus);
@@ -1833,13 +1965,22 @@
     if (lokal.lesen("rechts-aus", false)) NZ.classList.add("ohne-rechts");
     try { await nachAenderung(); }
     catch (e) { BAUM.textContent = ""; BAUM.append(el("div", { klasse: "meldung fehler", text: e.message })); }
-    const da = x => x.typ === "graph" || (x.typ === "notiz" && S.namen.notizen.some(n => n.pfad === x.ziel))
+    const da = x => x.typ === "graph" || x.typ === "frage" || (x.typ === "notiz" && S.namen.notizen.some(n => n.pfad === x.ziel))
       || (x.typ === "datei" && S.namen.anhaenge.includes(x.ziel)) || (x.typ === "dok" && S.I && S.I.dokId[x.ziel]);
     S.tabs = (lokal.lesen("tabs", []) || []).filter(x => x && typeof x === "object" && da(x)).slice(0, 15).map(x => neuerTab(x.typ, x.ziel));
     S.aktiv = S.tabs.length ? Math.max(0, Math.min(Number(lokal.lesen("aktiv", 0)) || 0, S.tabs.length - 1)) : -1;
     if (location.hash === "#graph" && !S.tabs.some(t => t.typ === "graph")) { S.tabs.push(neuerTab("graph", "graph")); S.aktiv = S.tabs.length - 1; }
+    if (location.hash === "#fragen") {
+      if (!S.tabs.some(t => t.typ === "frage")) S.tabs.push(neuerTab("frage", "frage"));
+      S.aktiv = S.tabs.findIndex(t => t.typ === "frage");
+    }
     tabsMerken(); tabsZeigen(); ansichtZeigen();
     if (istSchmal() && !S.tabs.length) bereich("links");
   }
   start();
+  // #fragen / #graph auch, wenn die Seite schon offen ist (Link aus einer Notiz, Lesezeichen)
+  window.addEventListener("hashchange", () => {
+    if (location.hash === "#fragen") oeffnen("frage", "frage", { neuerTab: true });
+    else if (location.hash === "#graph") oeffnen("graph", "graph", { neuerTab: true });
+  });
 })();

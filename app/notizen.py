@@ -210,8 +210,16 @@ class Notizen:
             self._scan()
             self._letzter_scan = self.uhr()
 
-    def _scan(self) -> None:
+    def grundordner(self) -> None:
+        """Tresor und Papierkorb anlegen. Der (versteckte) Papierkorb hält den Ordner nie ganz leer – die FAH-Sicherung
+        bricht bei einer leeren Quelle ab (Schutz vor nicht eingehängten Freigaben), seit 2.0 jeden Tag bis zur ersten Notiz."""
         self.wurzel.mkdir(parents=True, exist_ok=True)
+        korb = self.wurzel / PAPIERKORB
+        if not korb.is_symlink():
+            korb.mkdir(exist_ok=True)
+
+    def _scan(self) -> None:
+        self.grundordner()
         bekannt = {r["pfad"]: (r["mtime_ns"], r["groesse"])
                    for r in self._c.execute("SELECT pfad, mtime_ns, groesse FROM notizen")}
         gesehen, anhaenge = set(), []
@@ -414,6 +422,18 @@ class Notizen:
                 "SELECT pfad, name, snippet(volltext, 2, char(1), char(2), '…', 14) AS a FROM volltext "
                 "WHERE volltext MATCH ? ORDER BY bm25(volltext, 0, 8, 1) LIMIT ?", (anfrage, limit)).fetchall()
         return [{"pfad": r["pfad"], "name": r["name"], "ausschnitt": r["a"]} for r in rows]
+
+    def volltext_rang(self, woerter: list[str], limit: int = 3) -> list[dict]:
+        """Für KI-Fragen (2.1): Notizen, die IRGENDEIN Stichwort enthalten, nach Rang (bm25) – mit Text."""
+        self.aktualisieren()
+        woerter = [w for w in woerter if re.fullmatch(r"\w+", w or "")][:12]
+        if not woerter:
+            return []
+        q = " OR ".join(f'"{w}"*' for w in woerter)
+        with self._lock:
+            rows = self._c.execute("SELECT pfad, name, text FROM volltext WHERE volltext MATCH ? "
+                                   "ORDER BY bm25(volltext, 0, 8, 1) LIMIT ?", (q, int(limit))).fetchall()
+        return [{"pfad": r["pfad"], "name": r["name"], "text": r["text"] or ""} for r in rows]
 
     def zahlen(self) -> dict:
         self.aktualisieren()

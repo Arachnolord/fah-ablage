@@ -135,6 +135,22 @@ main.nz-main > footer { display: none; }
   border-radius: 4px; padding: .05rem .35rem; }
 .nz-start dd { margin: 0; color: var(--leise); }
 
+/* ── Fragen an die KI (2.1) ───────────────────────────────────────────── */
+.nz-fragen h1 { font-size: 1.6rem; margin: 0 0 .5rem; }
+.nz-frage-form { display: flex; gap: 8px; align-items: flex-start; margin: 1rem 0 1.2rem; }
+.nz-frage-form textarea { flex: 1; min-height: 2.8rem; resize: vertical; }
+.nz-frage-form button { white-space: nowrap; }
+.nz-frage-eintrag { border-top: 1px solid var(--linie); padding: 1rem 0 .6rem; }
+.nz-frage-text { font-weight: 700; margin: 0 0 .5rem; }
+.nz-frage-antwort { min-height: 1.5rem; }
+.nz-frage-antwort a.nz-link { font-size: .8em; font-weight: 700; vertical-align: .15em; padding: 0 .2em; border-radius: 4px;
+  background: var(--akzent-hell); text-decoration: none; }
+.nz-frage-status { margin: .3rem 0 0; font-size: .88rem; }
+.nz-frage-quellen h2 { font-size: .74rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--leise);
+  margin: .8rem 0 .2rem; }
+.nz-frage-beispiele button { font-size: .88rem; }
+@media (max-width: 899px) { .nz-frage-form { flex-direction: column; align-items: stretch; } }
+
 /* ── Rechte Spalte ────────────────────────────────────────────────────── */
 .nz-rechts { overflow: auto; background: var(--karte); border-left: 1px solid var(--linie); padding: 10px 12px 30px; min-height: 0; }
 .nz-rechts h2 { font-size: .74rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--leise); margin: 1rem 0 .4rem; }

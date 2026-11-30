@@ -170,6 +170,17 @@ class Db:
         r = self._alle("SELECT text FROM volltext WHERE rowid=?", (id,))
         return r[0]["text"] if r else ""
 
+    def volltext_rang(self, woerter: list[str], limit: int = 3) -> list[dict]:
+        """Für KI-Fragen (2.1): abgelegte Dokumente, die IRGENDEIN Stichwort enthalten, nach Rang (bm25) – mit Text."""
+        woerter = [w for w in woerter if re.fullmatch(r"\w+", w or "")][:12]
+        if not woerter:
+            return []
+        q = " OR ".join(f'"{w}"*' for w in woerter)
+        return self._alle(
+            "SELECT d.*, v.text AS text FROM volltext v JOIN dokumente d ON d.id = v.rowid "
+            "WHERE volltext MATCH ? AND d.status='abgelegt' ORDER BY bm25(volltext, 1.0, 4.0, 2.0) LIMIT ?",
+            (q, int(limit)))
+
     def gibt_sha(self, sha: str) -> int | None:
         r = self._alle("SELECT id FROM dokumente WHERE sha256=?", (sha,))
         return r[0]["id"] if r else None

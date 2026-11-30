@@ -3,15 +3,20 @@
 # (c) 2026 Fabian Hammer - Alle Rechte vorbehalten. Geistiges Eigentum.
 # ============================================================================
 """Notizen in der Weboberfläche: Seite /notizen und die JSON-Schnittstelle dahinter."""
+import json
 import logging
+import time
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
+import config
+import fragen
 import notizen as nz
+from ki import KiFehler, KiNichtErreichbar
 
 log = logging.getLogger("ablage.notizen")
 
@@ -36,6 +41,10 @@ class _Umbenennen(BaseModel):
 
 class _Pfad(BaseModel):
     pfad: str
+
+
+class _Frage(BaseModel):
+    frage: str = ""
 
 
 def einbinden(app: FastAPI, seite, db, notizen: nz.Notizen, anzeige_pfad: str) -> None:
@@ -160,6 +169,53 @@ def einbinden(app: FastAPI, seite, db, notizen: nz.Notizen, anzeige_pfad: str) -
         doks, _ = db.suche(text=q, limit=20) if q.strip() and not q.strip().startswith("#") else ([], 0)
         aus["dokumente"] = [dok_kurz(d) for d in doks]
         return aus
+
+    @app.post("/api/notizen/frage")
+    def frage(e: _Frage):
+        """KI-Frage an Notizen und Dokumente (2.1). Antwort als Zeilen-JSON, Stück für Stück:
+        {"quellen": [...]}, dann {"t": "…"} …, am Ende {"fertig": true} oder {"fehler": "…"}."""
+        f = " ".join((e.frage or "").split())[:fragen.MAX_FRAGE]
+        if len(f) < 3:
+            return JSONResponse({"fehler": "Bitte eine Frage eingeben."}, status_code=400)
+        zeile = lambda d: (json.dumps(d, ensure_ascii=False) + "\n").encode("utf-8")
+
+        def strom():
+            # Belegt wird erst hier: so gibt auch eine nie gestartete Antwort nichts frei, was sie nicht belegt hat.
+            marke = fragen.belegung.belegen()
+            if marke is None:
+                yield zeile({"fehler": "Es läuft schon eine Frage – bitte warten, bis sie beantwortet ist."})
+                return
+            start, quellen, zeichen, ergebnis = time.monotonic(), [], 0, "fehler"
+            try:
+                quellen = fragen.quellen_suchen(f, notizen, db)
+                yield zeile({"quellen": [q.fuer_web() for q in quellen]})
+                if not quellen:
+                    ergebnis = "ohne_quellen"
+                    yield zeile({"t": "Dazu habe ich in deinen Notizen und Dokumenten nichts gefunden. Versuch es mit "
+                                      "anderen Stichwörtern – etwa einem Absender, einer Art oder einem Jahr."})
+                    yield zeile({"fertig": True})
+                    return
+                for stueck in fragen.antworten(f, quellen, config.KI_URL):
+                    zeichen += len(stueck)
+                    yield zeile({"t": stueck})
+                ergebnis = "ok"
+                db.zaehle("fragen")              # nur die Anzahl (Kachel auf der Übersicht)
+                yield zeile({"fertig": True, "sekunden": round(time.monotonic() - start)})
+            except KiNichtErreichbar:
+                yield zeile({"fehler": "Die KI ist gerade nicht erreichbar (startet sie noch?). Bitte gleich noch einmal fragen."})
+            except KiFehler:
+                yield zeile({"fehler": "Die KI hat keine brauchbare Antwort geliefert. Bitte noch einmal fragen."})
+            except Exception as x:                     # nie mit belegter KI hängen bleiben
+                log.warning("frage fehler=%s", type(x).__name__)
+                yield zeile({"fehler": "Die Frage ging gerade nicht. Bitte noch einmal versuchen."})
+            finally:
+                fragen.belegung.freigeben(marke)
+                # nur Zahlen – nie Frage, Antwort oder Inhalte
+                log.info("frage ergebnis=%s quellen=%d antwort_zeichen=%d ms=%d", ergebnis, len(quellen), zeichen,
+                         int((time.monotonic() - start) * 1000))
+
+        return StreamingResponse(strom(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     @app.get("/api/notizen/graph")
     def graph(alle: int = 0, fehlende: int = 1):

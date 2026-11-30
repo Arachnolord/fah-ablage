@@ -9,19 +9,55 @@ Absender, Briefdatum und Titel und legt sie selbst ab:
 Nichts verlässt das NAS: Texterkennung (tesseract/ocrmypdf, Deutsch) und Sprachmodell
 (Qwen3-4B über llama.cpp) laufen in den eigenen Containern.
 
-## Screenshots
+## So sieht es aus
 
-*Aufgenommen mit erfundenen Beispielbriefen (an „Max Mustermann, Musterstadt“) – keine echten Dokumente oder Daten.*
+*Aufgenommen aus einer Wegwerf-Instanz mit erfundenen Briefen an „Max Mustermann, Musterstadt“ und erfundenen Notizen –
+keine echten Dokumente oder Daten. Neu machen: `node tools/bildschirmfotos.mjs` (siehe „Entwicklung“).*
 
-![Dokumente – automatisch abgelegt nach Art, Absender und Datum](docs/screenshots/2-dokumente.png)
+![Übersicht](docs/screenshots/1-uebersicht.png)
 
-| Übersicht | Kacheln |
-|---|---|
-| ![Übersicht](docs/screenshots/1-uebersicht.png) | ![Kacheln](docs/screenshots/3-kacheln.png) |
-| **Dokument mit Vorschau** | **Absender** |
-| ![Dokument](docs/screenshots/4-dokument.png) | ![Absender](docs/screenshots/5-absender.png) |
+Die Übersicht: Dateien hineinziehen, darunter Kacheln für „in Arbeit“, „abgelegt“, Notizen, Fragen an die KI, Doppelte,
+Unsichere und den zweiten Blick, dazu die Schnellsuche und die zuletzt hinzugefügten Dokumente.
 
-<img src="docs/screenshots/6-handy.png" alt="Handy" width="260">
+![Dokumente als Tabelle](docs/screenshots/2-dokumente.png)
+
+Alle Dokumente als Tabelle – von der App selbst nach Art, Absender und Briefdatum abgelegt, unsichere sind markiert.
+
+![Dokumente als Kacheln](docs/screenshots/3-kacheln.png)
+
+Dieselbe Liste als Kacheln mit einer Vorschau der ersten Seite.
+
+![Ein Dokument](docs/screenshots/4-dokument.png)
+
+Ein Dokument mit Vorschau: Titel, Art, Absender und Datum korrigieren – die Datei wandert mit, die App merkt sich die
+Zuordnung. Oben der Hinweis, warum es als „unsicher“ abgelegt wurde.
+
+![Absender](docs/screenshots/5-absender.png)
+
+Alle Absender mit der Art, unter der ihre Briefe meist liegen, Anzahl und letztem Brief.
+
+![Notiz lesen](docs/screenshots/7-notizen.png)
+
+Notizen wie in Obsidian: links Dateibaum (Notizen und die Ablage), in der Mitte eine Notiz mit Aufgaben, Kasten und
+Links auf Dokumente der Ablage, rechts Rückverweise, ausgehende Links, Tags und Gliederung.
+
+![Notiz bearbeiten](docs/screenshots/8-notiz-bearbeiten.png)
+
+Dieselbe Notiz im Bearbeiten-Modus – reines Markdown, `[[dok:…]]` verlinkt ein Dokument über seine Nummer.
+
+![Graph](docs/screenshots/9-graph.png)
+
+Der Graph: jede Notiz und jedes Dokument ein Punkt, Dokumente als Sterne um ihren Absender, Linien sind Links.
+
+![Fragen an die KI](docs/screenshots/10-fragen.png)
+
+Fragen an die KI (seit 2.1): eine Frage in Alltagssprache, die lokale KI antwortet nur aus den gefundenen Notizen und
+Dokumenten – jede Aussage mit Quelle [Q…], ein Klick öffnet sie. (Im Bild antwortet die Schein-KI der Demo.)
+
+<img src="docs/screenshots/6-handy.png" alt="Übersicht auf dem Handy" width="260"> <img src="docs/screenshots/11-fragen-handy.png" alt="Fragen auf dem Handy" width="260">
+
+Auf dem Handy: dieselbe Übersicht (Menü oben, Kacheln untereinander, Dokumente auch von hier hochladen) und die
+Fragen an die KI.
 
 ## Bedienung
 - **Notizen (seit 2.0):** Notiz-Tresor wie in Obsidian – Markdown-Dateien in `Dokumente/Notizen` auf dem NAS
@@ -32,6 +68,12 @@ Nichts verlässt das NAS: Texterkennung (tesseract/ocrmypdf, Deutsch) und Sprach
   alle Links mit. Graph-Ansicht: jede Datei ein Punkt – alle Dokumente der Ablage von Anfang an (als Sterne um ihren Absender), neue kommen von selbst dazu (abschaltbar unter „Ansicht“). Schnell öffnen ⌘O,
   Suche ⌘⇧F, neue Notiz Alt+N. Speichert automatisch; Änderungen von außen werden übernommen, Konflikte gemeldet.
   Gelöschtes liegt in `Notizen/.papierkorb`. Als App: im Browser „Zum Home-Bildschirm“ bzw. „Als App installieren“.
+- **Fragen an die KI (seit 2.1):** In den Notizen „✦ Fragen“ (oder Kachel auf der Übersicht). Die App sucht zu den
+  Wörtern der Frage die passendsten Notizen und Dokumente (je höchstens 3, zusammen höchstens 4000 Zeichen, nur Quellen mit einem inhaltlichen Treffer –
+  eine Jahreszahl allein reicht nicht) und gibt sie als Quellen [Q1] … an die lokale KI. Die Antwort kommt Stück für Stück,
+  stützt sich nur auf diese Quellen und verweist auf sie. Nichts verlässt das NAS, nichts wird gespeichert (nur die Anzahl
+  der Fragen für die Kachel). Auf dem NAS (2 Kerne) dauert eine Antwort meist 2–5 Minuten – gemessen: ~12 Token/s Einlesen, ~2 Token/s Schreiben; die
+  Quellen sind deshalb auf 4000 Zeichen begrenzt. Eine Frage nach der anderen.
 - **Übersicht:** Dateien hineinziehen oder antippen, Kacheln für „in Arbeit“, „abgelegt“, „unsicher“, Import.
 - **Suche:** Volltext, Art, Absender, Zeitraum, Jahr-Schnellwahl, nur unsichere, Papierkorb.
 - **Dokument:** Öffnen/Herunterladen, Art/Absender/Datum/Titel korrigieren → Datei wandert mit,
@@ -68,5 +110,9 @@ Update: `sh tools/baue_zip.sh` → `fah-ablage.zip` per `cat | ssh` nach `/volum
 
 ## Entwicklung
 Tests lokal (ohne Docker): venv mit `app/requirements.txt` + `pytest`, dann `python -m pytest -q tests/`.
+Bildschirmfotos neu machen (nach jeder sichtbaren Änderung): `node tools/bildschirmfotos.mjs` – startet mit
+`tools/demo_instanz.py` eine Wegwerf-Instanz mit erfundenen Daten (ohne KI), bedient sie in Chromium headless, prüft dabei
+die Oberfläche (breit und 390 px schmal) und schreibt `docs/screenshots/*.png`. Nur prüfen: `--nur-probe`. Python aus
+`ABLAGE_PYTHON` (Vorgabe `~/.cache/fah-ablage-venv/bin/python`, venv mit `app/requirements.txt`).
 Kennzahlen des Probelaufs (nur Zahlen, nie Inhalte): `docker exec fah-ablage python3 /app/werkzeuge/probelauf_zahlen.py`.
 Entwurf und Plan: `docs/superpowers/`.

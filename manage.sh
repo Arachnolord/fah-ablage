@@ -112,8 +112,12 @@ vorbereiten() {
     # Immer aus der Vorlage – eigene Anpassungen gehören in docker-compose.override.yml.
     cp docker-compose.yml.example docker-compose.yml
     mkdir -p config modelle "$(wert EINGANG_DIR)" "$(wert ARCHIV_DIR)" "$(wert NOTIZEN_DIR)"
+    # Der Notizen-Papierkorb hält den Ordner nie ganz leer – die FAH-Sicherung bricht bei einer leeren Quelle ab
+    # (Schutz vor nicht eingehängten Freigaben). Die App legt ihn beim Start ebenfalls an.
+    [ -L "$(wert NOTIZEN_DIR)/.papierkorb" ] || mkdir -p "$(wert NOTIZEN_DIR)/.papierkorb"
     if [ "$(id -u)" = 0 ]; then
         chown "$(wert PUID):$(wert PGID)" config "$(wert EINGANG_DIR)" "$(wert ARCHIV_DIR)" "$(wert NOTIZEN_DIR)"
+        [ -L "$(wert NOTIZEN_DIR)/.papierkorb" ] || chown "$(wert PUID):$(wert PGID)" "$(wert NOTIZEN_DIR)/.papierkorb"
     fi
     if [ ! -s modelle/qwen3-4b.gguf ]; then
         q="$(wert MODELL_QUELLE)"

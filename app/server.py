@@ -120,6 +120,10 @@ def erstelle_app(db: Db | None = None, worker: Worker | None = None, start_worke
     notizen_dir = Path(notizen_dir or config.NOTIZEN_DIR)
     db = db or Db(config.DB_DATEI)
     tresor = notizen.Notizen(notizen_dir, config.DATA_DIR / "notizen.sqlite", dokumente_fn=db.alle_abgelegt)
+    try:
+        tresor.grundordner()       # Notizen-Ordner nie ganz leer (sonst scheitert die FAH-Sicherung)
+    except OSError as e:
+        log.warning("notizen grundordner fehler=%s", type(e).__name__)
     worker = worker or Worker(db, config.lade_einstellungen)
     db.ordner_nachtragen(config.STANDARD_IMPORT_ORDNER, str(config.QUELLEN_DIR))
 
@@ -220,7 +224,7 @@ def erstelle_app(db: Db | None = None, worker: Worker | None = None, start_worke
             nz_zahlen = None
         return seite(request, "uebersicht.html", zahlen=db.zahlen(),
                      lauf=worker.status(), zuletzt=zuletzt, arten=config.lade_einstellungen()["arten"],
-                     pfade=config.ANZEIGE_PFADE, nz=nz_zahlen)
+                     pfade=config.ANZEIGE_PFADE, nz=nz_zahlen, fragen_n=db.zaehler("fragen"))
 
     @app.get("/api/status")
     def api_status():

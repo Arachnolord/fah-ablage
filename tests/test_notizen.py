@@ -183,7 +183,7 @@ def test_sicherung_mit_notizen(tresor, tmp_path):
     _dok(u["db"], u["archiv"])
     _schreibe(u, "Ordner/Notiz.md", "Inhalt")
     u["t"].anhang("foto.png", PNG)
-    (u["wurzel"] / nz.PAPIERKORB).mkdir()
+    (u["wurzel"] / nz.PAPIERKORB).mkdir(exist_ok=True)
     (u["wurzel"] / nz.PAPIERKORB / "alt.md").write_text("weg")
     (tmp_path / "daten").mkdir()
     p = sicherung.erstellen(u["db"], u["archiv"], tmp_path / "daten", tmp_path / "sich", {}, notizen=u["wurzel"])
@@ -298,3 +298,140 @@ def test_speichern_behaelt_rechte_und_folgt_keinem_link(tresor, tmp_path):
     assert oct(os.stat(u["wurzel"] / "R.md").st_mode & 0o777) == oct(0o664)
     with pytest.raises(nz.NotizFehler):
         t.neu("", "Riesig", "x" * (nz.MAX_TEXT + 1))
+
+
+def test_ordner_nie_ganz_leer(tresor):
+    """Die FAH-Sicherung bricht bei einer leeren Quelle ab – der versteckte Papierkorb hält den Ordner nie leer."""
+    u, t = tresor, tresor["t"]
+    t.aktualisieren(sofort=True)
+    assert [p.name for p in u["wurzel"].iterdir()] == [nz.PAPIERKORB]
+    assert t.baum()["ordner"] == [] and t.baum()["dateien"] == []          # im Baum unsichtbar
+    # Wiederherstellen in eine frische Ablage bleibt möglich: der Papierkorb zählt nicht als Notiz
+    assert sicherung._sichtbare_dateien(u["wurzel"]) == []
+
+
+def test_ordner_schon_beim_start_nie_leer(web):
+    """Schon beim Start der App, ohne dass jemand /notizen öffnet."""
+    assert (web["notizen"] / nz.PAPIERKORB).is_dir()
+
+
+# ── Fragen an die KI (2.1) ────────────────────────────────────────────────
+import json as _json  # noqa: E402
+
+import httpx  # noqa: E402
+
+import fragen  # noqa: E402
+
+
+def test_stichwoerter_und_ausschnitt():
+    assert fragen.stichwoerter("Wie hoch war die Nachzahlung der Nebenkosten 2025?") == ["hoch", "nachzahlung", "nebenkosten", "2025"]
+    assert fragen.stichwoerter("was ist das?") == []
+    text = ("Vorspann " * 200) + "Die Nachzahlung beträgt 112,30 Euro. " + ("Nachspann " * 200)
+    a = fragen.ausschnitt(text, ["nachzahlung"], 400)
+    assert "Nachzahlung beträgt 112,30" in a and len(a) <= 420 and a.startswith(" …")
+    assert fragen.ausschnitt("kurz", ["x"], 400) == "kurz"
+
+
+def test_quellen_aus_notizen_und_dokumenten(tresor):
+    u, t = tresor, tresor["t"]
+    _schreibe(u, "Haus/Nebenkosten.md", "Nachzahlung 2025: 112,30 Euro an die Hausverwaltung.")
+    _schreibe(u, "Urlaub.md", "Ostsee im Juni")
+    i = _dok(u["db"], u["archiv"], titel="Nebenkostenabrechnung 2025", absender="Hausverwaltung Beispiel")
+    _dok(u["db"], u["archiv"], titel="Rechnung", absender="Telekom")
+    qs = fragen.quellen_suchen("Wie hoch war die Nachzahlung der Nebenkosten?", t, u["db"])
+    assert [(q.nr, q.typ, q.ziel) for q in qs] == [(1, "notiz", "Haus/Nebenkosten.md"), (2, "dok", str(i))]
+    assert "112,30" in qs[0].text and qs[1].info == "Hausverwaltung Beispiel · 02.03.2026"
+    m = fragen.nachrichten("Wie hoch?", qs)[1]["content"]
+    assert "[Q1] Notiz „Nebenkosten“" in m and "[Q2] Dokument „Nebenkostenabrechnung 2025“" in m
+    assert fragen.quellen_suchen("Wer bist du?", t, u["db"]) == []
+    # nur die Jahreszahl getroffen: keine Quelle, wenn die Frage mehr hergibt
+    _schreibe(u, "Reise 2025.md", "Ostsee 2025")
+    assert all(q.titel != "Reise 2025" for q in fragen.quellen_suchen("Nachzahlung Nebenkosten 2025", t, u["db"]))
+    assert [q.titel for q in fragen.quellen_suchen("2025", t, u["db"]) if q.typ == "notiz"][:1] == ["Reise 2025"]
+
+
+def _sse(*stuecke):
+    zeilen = [f"data: {_json.dumps({'choices': [{'delta': {'content': s}}]})}\n\n" for s in stuecke]
+    return "".join(zeilen) + "data: [DONE]\n\n"
+
+
+def test_antworten_streamt_stueck_fuer_stueck():
+    gesehen = {}
+
+    def antwort(request):
+        gesehen.update(_json.loads(request.content))
+        return httpx.Response(200, text=_sse("Die Nachzahlung ", "war 112,30 € [Q1]."),
+                              headers={"Content-Type": "text/event-stream"})
+    q = [fragen.Quelle(1, "notiz", "N.md", "N", "", "Nachzahlung 112,30")]
+    teile = list(fragen.antworten("Wie hoch?", q, "http://ki", transport=httpx.MockTransport(antwort)))
+    assert "".join(teile) == "Die Nachzahlung war 112,30 € [Q1]." and len(teile) == 2
+    assert gesehen["stream"] is True and gesehen["messages"][0]["role"] == "system"
+    kaputt = httpx.MockTransport(lambda r: httpx.Response(503))
+    with pytest.raises(ki.KiNichtErreichbar):
+        list(fragen.antworten("x", q, "http://ki", transport=kaputt))
+
+
+def test_belegung_einmal_und_verwaist():
+    jetzt = [0.0]
+    b = fragen.Belegung(max_s=900, uhr=lambda: jetzt[0])
+    a = b.belegen()
+    assert a is not None and b.belegen() is None
+    jetzt[0] = 1000.0                                # verwaiste Frage: gibt sich selbst frei
+    neu = b.belegen()
+    assert neu is not None
+    b.freigeben(a)                                   # die alte gibt die neue nicht frei
+    assert b.belegen() is None
+    b.freigeben(neu)
+    assert b.belegen() is not None
+
+
+def _zeilen(r):
+    return [_json.loads(z) for z in r.text.splitlines() if z.strip()]
+
+
+def test_web_frage(web, monkeypatch):
+    c = web["c"]
+    (web["notizen"] / "Nebenkosten.md").write_text("Nachzahlung 2025: 112,30 Euro", encoding="utf-8")
+    gefragt = []
+
+    def ki_antwort(frage, quellen, url, **kw):
+        gefragt.append((frage, [q.nr for q in quellen]))
+        yield "112,30 Euro "
+        yield "[Q1]"
+    monkeypatch.setattr(fragen, "antworten", ki_antwort)
+    monkeypatch.setattr(fragen, "belegung", fragen.Belegung())
+    assert c.post("/api/notizen/frage", json={"frage": "Wie hoch war die Nachzahlung?"}).status_code == 403   # fremde Herkunft
+    assert c.post("/api/notizen/frage", json={"frage": " "}, headers=ORIGIN).status_code == 400
+    r = c.post("/api/notizen/frage", json={"frage": "Wie hoch war die Nachzahlung?"}, headers=ORIGIN)
+    z = _zeilen(r)
+    assert r.headers["content-type"].startswith("application/x-ndjson")
+    assert z[0]["quellen"][0]["ziel"] == "Nebenkosten.md" and "text" not in z[0]["quellen"][0]
+    assert "".join(x.get("t", "") for x in z) == "112,30 Euro [Q1]" and z[-1]["fertig"] is True
+    assert gefragt == [("Wie hoch war die Nachzahlung?", [1])] and web["db"].zaehler("fragen") == 1
+    # nichts gefunden: keine KI, ehrliche Antwort
+    z = _zeilen(c.post("/api/notizen/frage", json={"frage": "Wo liegt Atlantis?"}, headers=ORIGIN))
+    assert z[0]["quellen"] == [] and "nichts gefunden" in z[1]["t"] and len(gefragt) == 1
+    # läuft schon eine Frage: Meldung statt zweiter KI-Last
+    marke = fragen.belegung.belegen()
+    z = _zeilen(c.post("/api/notizen/frage", json={"frage": "Wie hoch war die Nachzahlung?"}, headers=ORIGIN))
+    assert "läuft schon" in z[0]["fehler"] and len(gefragt) == 1
+    fragen.belegung.freigeben(marke)
+
+    def weg(*a, **kw):
+        raise ki.KiNichtErreichbar("weg")
+        yield ""
+    monkeypatch.setattr(fragen, "antworten", weg)
+    z = _zeilen(c.post("/api/notizen/frage", json={"frage": "Wie hoch war die Nachzahlung?"}, headers=ORIGIN))
+    assert "nicht erreichbar" in z[-1]["fehler"]
+    assert fragen.belegung.belegen() is not None    # nach dem Fehler wieder frei
+    assert "Fragen an die KI" in c.get("/").text
+
+
+def test_quellen_budget_und_abwechselnd(tresor):
+    u, t = tresor, tresor["t"]
+    for i in range(4):
+        _schreibe(u, f"Strom {i}.md", "Stromzähler " * 300)
+        _dok(u["db"], u["archiv"], titel=f"Strom Abrechnung {i}", absender=f"Stadtwerke {i}")
+    qs = fragen.quellen_suchen("Stromzähler Strom", t, u["db"])
+    assert sum(len(q.text) for q in qs) <= fragen.MAX_QUELLEN_ZEICHEN
+    assert [q.typ for q in qs][:2] == ["notiz", "dok"] and len({q.nr for q in qs}) == len(qs)
