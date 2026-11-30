@@ -26,6 +26,7 @@ import auth
 import config
 import extrakt
 import fragen
+import gpu
 import ki
 import notizen
 import notizen_web
@@ -606,8 +607,9 @@ def erstelle_app(db: Db | None = None, worker: Worker | None = None, start_worke
         return einstellungen_seite(request, gpu_meldung=gpu.get("gespeichert"))
 
     @app.post("/einstellungen/gpu")
-    def gpu_speichern(request: Request, gpu_url: str = Form(""), gpu_schluessel: str = Form("")):
-        """Schneller über den GPU-PC (2.2): Adresse leer = aus (Schlüssel wird mit gelöscht)."""
+    def gpu_speichern(request: Request, gpu_url: str = Form(""), gpu_schluessel: str = Form(""),
+                      gpu_einordnen: str = Form("")):
+        """Schneller über den GPU-PC (2.2, Einordnen seit 2.3): Adresse leer = aus (Schlüssel wird mit gelöscht)."""
         url = fragen.gpu_url_pruefen(gpu_url)
         if url is None:
             return einstellungen_seite(request, 400, gpu_meldung=(False, "Die Adresse muss so aussehen: "
@@ -618,6 +620,7 @@ def erstelle_app(db: Db | None = None, worker: Worker | None = None, start_worke
                                        "und Satzzeichen enthalten (ohne Leerzeichen), höchstens 200 Zeichen."))
         e = config.lade_einstellungen()
         e["gpu_ki_url"] = url
+        e["gpu_einordnen"] = gpu_einordnen == "1"
         if not url:
             e["gpu_ki_schluessel"] = ""
         elif neu:
@@ -627,10 +630,13 @@ def erstelle_app(db: Db | None = None, worker: Worker | None = None, start_worke
 
     @app.post("/einstellungen/gpu/pruefen")
     def gpu_pruefen(request: Request):
-        r = fragen.gpu_rechner(config.lade_einstellungen())
+        e = config.lade_einstellungen()
+        r = fragen.gpu_rechner(e)
         if r is None:
             return einstellungen_seite(request, gpu_meldung=(False, "Noch keine Adresse eingetragen."))
-        return einstellungen_seite(request, gpu_meldung=fragen.gpu_pruefen(r))
+        ok, text = fragen.gpu_pruefen(r)
+        wache = gpu.wache_meldung(gpu.wache_fragen(r)) if ok and e["gpu_einordnen"] else None
+        return einstellungen_seite(request, gpu_meldung=(ok, text), wache_meldung=wache)
 
     @app.post("/einstellungen")
     def einstellungen_speichern(unsicher_schwelle: float = Form(0.75)):

@@ -25,7 +25,7 @@ from datetime import date
 
 import httpx
 
-from ki import KiFehler, KiNichtErreichbar
+from ki import KiAbgelehnt, KiFehler, KiNichtErreichbar  # noqa: F401 (KiAbgelehnt: auch fragen.KiAbgelehnt)
 
 MAX_FRAGE = 500
 MAX_NOTIZEN = 3
@@ -134,9 +134,6 @@ class Belegung:
 
 belegung = Belegung()
 
-
-class KiAbgelehnt(KiFehler):
-    """Der GPU-PC lehnt den Schlüssel ab (401/403) – Einstellung falsch, nicht die Frage."""
 
 STOPPWOERTER = set("""
 aber alle allem allen aller alles als also am an ans auch auf aus bei beim bin bis bist bitte da dabei damit dann

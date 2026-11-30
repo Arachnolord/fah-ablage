@@ -54,6 +54,12 @@ Der Graph: jede Notiz und jedes Dokument ein Punkt, Dokumente als Sterne um ihre
 Fragen an die KI (seit 2.1): eine Frage in Alltagssprache, die lokale KI antwortet nur aus den gefundenen Notizen und
 Dokumenten – jede Aussage mit Quelle [Q…], ein Klick öffnet sie. (Im Bild antwortet die Schein-KI der Demo.)
 
+![KI schneller über den GPU-PC](docs/screenshots/12-gpu-pc.png)
+
+Einstellungen → „KI schneller über den GPU-PC“ (seit 2.3): Adresse und Schlüssel des PCs, darunter das Häkchen „Auch
+neue Dokumente über den GPU-PC einordnen“ mit Spielschutz und der Zähler, wie viele Dokumente der PC schon eingeordnet
+hat. (Erfundene Adresse aus der Demo.)
+
 <img src="docs/screenshots/6-handy.png" alt="Übersicht auf dem Handy" width="260"> <img src="docs/screenshots/11-fragen-handy.png" alt="Fragen auf dem Handy" width="260">
 
 Auf dem Handy: dieselbe Übersicht (Menü oben, Kacheln untereinander, Dokumente auch von hier hochladen) und die
@@ -84,12 +90,18 @@ Fragen an die KI.
   Zeichen) und darf länger antworten. Vor jeder Frage prüft die App in ≤ 2 s, ob er da ist; ist er aus oder fällt er
   vor dem ersten Wort aus, rechnet wie bisher das NAS. Die Ausschnitte gehen dafür im Heimnetz an den PC, nie ins
   Internet. Einrichtung auf dem PC: `tools/gpu-pc/einrichten.ps1` (llama.cpp für Windows mit CUDA, Aufgabe beim
-  Systemstart, Firewall nur für das NAS, Schlüssel; gibt den Grafikspeicher 3 Minuten nach der letzten Frage frei).
+  Systemstart, Firewall nur für das NAS, Schlüssel; gibt den Grafikspeicher 3 Minuten nach der letzten Arbeit frei).
+- **Auch das Einordnen über den GPU-PC (seit 2.3, abschaltbar):** Neue Dokumente, Importe und der zweite Blick laufen
+  dann in Sekunden statt Minuten über den PC – aber nur mit **Spielschutz**: Die Wache auf dem PC
+  (`tools/gpu-pc/wache.ps1`, richtet `einrichten.ps1` mit ein, Port der KI + 1, nur für das NAS, derselbe Schlüssel)
+  misst die Auslastung der Grafikkarte (3 Proben); ab 25 % oder unter 3 GB freiem Grafikspeicher gilt sie als belegt –
+  Spiel, FAH-Musik oder anderes. Dann, wenn der PC aus ist oder die Wache nicht antwortet, ordnet wie bisher das NAS ein.
+  Fällt der PC mitten im Einordnen aus, rechnet das NAS dasselbe Dokument sofort, der PC hat dann 5 Minuten Ruhe.
 - **Übersicht:** Dateien hineinziehen oder antippen, Kacheln für „in Arbeit“, „abgelegt“, „unsicher“, Import.
 - **Suche:** Volltext, Art, Absender, Zeitraum, Jahr-Schnellwahl, nur unsichere, Papierkorb.
 - **Dokument:** Öffnen/Herunterladen, Art/Absender/Datum/Titel korrigieren → Datei wandert mit,
   die App merkt sich die Zuordnung als Regel (Absender → Art, Schreibweise → Absender).
-- **Einstellungen:** Arten-Liste, Schwelle für „unsicher“, Ordner importieren (beliebiger Ordner im persönlichen Ordner, per Klick gewählt; Eingang/Archiv ausgenommen, Video/Musik übersprungen), GPU-PC für Fragen (Adresse, Schlüssel, „Verbindung prüfen“), gelernte Regeln.
+- **Einstellungen:** Arten-Liste, Schwelle für „unsicher“, Ordner importieren (beliebiger Ordner im persönlichen Ordner, per Klick gewählt; Eingang/Archiv ausgenommen, Video/Musik übersprungen), GPU-PC für Fragen und Einordnen (Adresse, Schlüssel, „Auch neue Dokumente einordnen“, „Verbindung prüfen“ mit Spielschutz), gelernte Regeln.
 - **Zweiter Blick:** Unsichere Dokumente werden ein zweites Mal angeschaut – erst mit fast gleichen, schon sicheren Dokumenten verglichen (≥ 2 Nachbarn, Ähnlichkeit ≥ 0,6, 80 % einig; gemessen 99,6 % richtig), dann von der KI mit mehr Text und diesen Vorbildern. Geklärte unter Dokumente → „vom zweiten Blick geklärt“.
 - **Lohnzettel:** Titel immer „Gehaltsabrechnung <Monat> <Jahr>“ (Abrechnungsmonat aus dem Text).
 - **Doppelte:** Liste aller byte-gleichen (SHA-256) Dateien, die nicht erneut abgelegt wurden, je abgelegtem Dokument; aufbewahrte Kopien aus dem Eingang herunterladen/löschen. Ähnliche Dokumente (Lohnzettel anderer Monat) sind nie „doppelt“.

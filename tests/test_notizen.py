@@ -590,7 +590,8 @@ def test_web_frage_gpu_und_rueckfall_aufs_nas(web, monkeypatch):
 
 def test_web_gpu_einstellungen(web, monkeypatch):
     c = web["c"]
-    assert "Aus – Fragen rechnet die KI auf dem NAS" in c.get("/einstellungen").text
+    assert "Aus – Fragen und Einordnen rechnet die KI auf dem NAS" in c.get("/einstellungen").text
+    assert config.lade_einstellungen()["gpu_einordnen"] is True             # Standard: an (wirkt erst mit Adresse)
     assert c.post("/einstellungen/gpu", data={"gpu_url": "http://pc:8093"}).status_code == 403   # fremde Herkunft
     r = c.post("/einstellungen/gpu", data={"gpu_url": "http://pc:8093/pfad"}, headers=ORIGIN)
     assert r.status_code == 400 and "ohne Pfad" in r.text
@@ -605,7 +606,22 @@ def test_web_gpu_einstellungen(web, monkeypatch):
     c.post("/einstellungen/gpu", data={"gpu_url": "http://192.168.1.51:8093", "gpu_schluessel": ""}, headers=ORIGIN)
     assert config.lade_einstellungen()["gpu_ki_schluessel"] == "geheim-schluessel"
     monkeypatch.setattr(fragen, "gpu_pruefen", lambda r, **kw: (True, "Verbunden – Test"))
-    assert "Verbunden – Test" in c.post("/einstellungen/gpu/pruefen", headers=ORIGIN).text
+    import gpu
+    wache = []
+    monkeypatch.setattr(gpu, "wache_fragen", lambda r, **kw: wache.append(r.url) or {"frei": False, "auslastung": 73})
+    # ohne Häkchen: nur Fragen, die Wache wird nicht gefragt
+    assert config.lade_einstellungen()["gpu_einordnen"] is False
+    seite = c.post("/einstellungen/gpu/pruefen", headers=ORIGIN).text
+    assert "Verbunden – Test" in seite and "Spielschutz bereit" not in seite and wache == []
+    assert 'name="gpu_einordnen" value="1" >' in seite
+    # mit Häkchen: Einordnen über den PC, „Verbindung prüfen“ fragt auch den Spielschutz
+    c.post("/einstellungen/gpu", data={"gpu_url": "http://192.168.1.51:8093", "gpu_einordnen": "1"}, headers=ORIGIN)
+    e = config.lade_einstellungen()
+    assert e["gpu_einordnen"] is True and e["gpu_ki_schluessel"] == "geheim-schluessel"
+    seite = c.post("/einstellungen/gpu/pruefen", headers=ORIGIN).text
+    assert "belegt (73 % ausgelastet)" in seite and wache == ["http://192.168.1.51:8093"]
+    assert "Fragen und das Einordnen neuer Dokumente rechnet der PC" in seite and "bisher 0 Dokumente" in seite
+    assert 'name="gpu_einordnen" value="1" checked' in seite
     # Adresse leer = aus, Schlüssel weg
     c.post("/einstellungen/gpu", data={"gpu_url": ""}, headers=ORIGIN)
     e = config.lade_einstellungen()

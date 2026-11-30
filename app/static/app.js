@@ -56,7 +56,8 @@
         setze("blick_geklaert", j.blick_geklaert);
         setze("blick_offen", j.blick_offen);
         setze("aktuell", j.ki_pause ? "KI startet gerade – wartet …" :
-          j.aktuell ? (j.aktuell.quelle === "blick" ? "schaut ein unsicheres Dokument genauer an …" : "liest gerade ein Dokument …") :
+          j.aktuell ? (j.aktuell.quelle === "blick" ? "schaut ein unsicheres Dokument genauer an …" :
+            j.aktuell.rechner === "gpu" ? "ordnet gerade ein Dokument auf dem GPU-PC ein …" : "liest gerade ein Dokument …") :
           (j.warteschlange ? "wartet …" : "nichts zu tun"));
       })
       .catch(function () {});

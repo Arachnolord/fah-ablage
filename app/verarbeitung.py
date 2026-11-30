@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 import ablage
 import config
 import extrakt
+import gpu as gpu_pc
 import ki
 import ordnerwahl
 import titel as titelregeln
@@ -99,7 +100,7 @@ def _ohne_nummer(rel: PurePosixPath) -> PurePosixPath:
 class Worker:
     def __init__(self, db, einstellungen_fn, ki_fn=ki.ordne_ein, lies_fn=extrakt.lies,
                  eingang=None, archiv=None, quellen=None, daten=None, ki_url=None,
-                 uhr=time.time, heute=date.today, ki_ok_fn=None):
+                 uhr=time.time, heute=date.today, ki_ok_fn=None, gpu_wahl=None):
         self.db = db
         self.einstellungen = einstellungen_fn
         self.ki_fn, self.lies_fn = ki_fn, lies_fn
@@ -118,6 +119,9 @@ class Worker:
         self.quellen = quellen
         self.ki_url = ki_url or config.KI_URL
         self.ki_ok_fn = ki_ok_fn or (lambda: ki.erreichbar(self.ki_url))
+        # Seit 2.3: einordnen auf dem GPU-PC, wenn er an ist und die Grafikkarte frei ist (Spielschutz), sonst NAS.
+        self.gpu_wahl = gpu_wahl or gpu_pc.Wahl(einstellungen_fn)
+        self._ki_rechner: str | None = None      # wo zuletzt eingeordnet wurde: "gpu" | "nas"
         self.uhr, self.heute = uhr, heute
         self.regeln = Regeln(db)
         self.arbeit = self.daten / "arbeit"
@@ -272,12 +276,45 @@ class Worker:
             "laeuft": bool(self._thread and self._thread.is_alive()),
             "aktuell": dict(self._aktuell) if self._aktuell else None,
             "ki_pause": self._pause_bis > self.uhr(),
+            "ki_rechner": self._ki_rechner,
+            "gpu_eingeordnet": self.db.zaehler("einordnen_gpu"),
             "warteschlange": self.db.anzahl(),
             "import_offen": self.db.anzahl("import"),
             "import_gesamt": self.db.zaehler("import_gesamt"),
             "import_fertig": self.db.zaehler("import_fertig"),
             **{f"blick_{k}": v for k, v in self.db.blick_zahlen().items()},
         }
+
+    # ── KI: GPU-PC (wenn frei) oder NAS ──────────────────────────────────
+    def _ki_da(self) -> bool:
+        """Kann gerade eingeordnet werden? GPU-PC frei (Spielschutz) oder die KI auf dem NAS antwortet."""
+        return self.gpu_wahl.rechner() is not None or self.ki_ok_fn()
+
+    def _einordnen(self, text: str, dateiname: str, arten: list[str], **kw) -> ki.Einordnung:
+        """Erst der GPU-PC, wenn er an und frei ist; fällt er aus oder lehnt er den Schlüssel ab, sofort das NAS.
+        KiFehler (unbrauchbare Antwort) gilt wie bisher als Versuch – dasselbe Modell, also kein Grund zu wechseln."""
+        absender = self.db.absender_liste()
+        r = self.gpu_wahl.rechner()
+        if r is not None:
+            if self._aktuell is not None:
+                self._aktuell["rechner"] = "gpu"
+            t0 = time.monotonic()
+            try:
+                erg = self.ki_fn(text, dateiname, arten, absender, r.url, timeout=r.timeout,
+                                 schluessel=r.schluessel, **kw)
+            except (ki.KiNichtErreichbar, ki.KiAbgelehnt) as x:
+                self.gpu_wahl.ausfall()
+                log.warning("ki=gpu ausfall=%s weiter=nas", type(x).__name__)
+            else:
+                self._ki_rechner = "gpu"
+                self.db.zaehle("einordnen_gpu")
+                log.info("ki=gpu ms=%d", int((time.monotonic() - t0) * 1000))
+                return erg
+        if self._aktuell is not None:
+            self._aktuell["rechner"] = "nas"
+        erg = self.ki_fn(text, dateiname, arten, absender, self.ki_url, **kw)
+        self._ki_rechner = "nas"
+        return erg
 
     # ── Ein Dokument ─────────────────────────────────────────────────────
     def schritt(self) -> bool:
@@ -286,7 +323,7 @@ class Worker:
         job = self.db.naechster(self.uhr())
         if not job:
             return False
-        if not self.ki_ok_fn():
+        if not self._ki_da():
             self._pause_bis = self.uhr() + KI_PAUSE
             log.warning("ki=nicht_erreichbar pause=%ds", int(KI_PAUSE))
             return False
@@ -347,8 +384,7 @@ class Worker:
         erg = self.lies_fn(datei, self.arbeit)
         gruende, ki_ausfall = [], False
         try:
-            einordnung = self.ki_fn(erg.text, quelle.name, arten, self.db.absender_liste(), self.ki_url,
-                                    hinweise=e.get("art_hinweise") or {})
+            einordnung = self._einordnen(erg.text, quelle.name, arten, hinweise=e.get("art_hinweise") or {})
         except ki.KiNichtErreichbar:
             self._pause_bis = self.uhr() + KI_PAUSE
             self._zurueck(job, KI_PAUSE)
@@ -415,8 +451,9 @@ class Worker:
             else:
                 log.warning("dok=%d quelle_geaendert bleibt_im_eingang", dok)
         self._aufraeumen_arbeit()
-        log.info("dok=%d art_idx=%d sicher=%.2f unsicher=%d ocr=%d ms=%d",
-                 dok, arten.index(art) if art in arten else -1, sicher, 1 if gruende else 0, int(erg.ocr), ms)
+        log.info("dok=%d art_idx=%d sicher=%.2f unsicher=%d ocr=%d ms=%d ki=%s",
+                 dok, arten.index(art) if art in arten else -1, sicher, 1 if gruende else 0, int(erg.ocr), ms,
+                 self._ki_rechner or "-")
 
     def _darf_lesen(self, job: dict, quelle: Path) -> bool:
         if job["quelle"] == "import":
@@ -485,7 +522,7 @@ class Worker:
         dok_id = self.db.naechster_blick_ki()
         if dok_id is None:
             return False
-        if not self.ki_ok_fn():
+        if not self._ki_da():
             self._pause_bis = self.uhr() + KI_PAUSE
             return False
         self.blick_ki(dok_id)
@@ -576,9 +613,9 @@ class Worker:
         arten = e["arten"]
         self._aktuell = {"id": dok_id, "quelle": "blick", "seit": self.uhr()}
         try:
-            ein = self.ki_fn(text, "dokument" + Path(d["rel_pfad"]).suffix.lower(), arten, self.db.absender_liste(),
-                             self.ki_url, hinweise=e.get("art_hinweise") or {},
-                             zweiter_blick={"gruende": gruende, "beispiele": beispiele})
+            ein = self._einordnen(text, "dokument" + Path(d["rel_pfad"]).suffix.lower(), arten,
+                                  hinweise=e.get("art_hinweise") or {},
+                                  zweiter_blick={"gruende": gruende, "beispiele": beispiele})
         except ki.KiNichtErreichbar:
             self._pause_bis = self.uhr() + KI_PAUSE
             return

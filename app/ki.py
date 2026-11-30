@@ -50,6 +50,10 @@ class KiNichtErreichbar(KiFehler):
     """KI antwortet nicht (Verbindung, Zeitlimit, 5xx) – kein Fehler des Dokuments."""
 
 
+class KiAbgelehnt(KiFehler):
+    """Der GPU-PC lehnt den Schlüssel ab (401/403) – Einstellung falsch, nicht das Dokument oder die Frage."""
+
+
 def erreichbar(url: str, timeout: float = 5, transport=None) -> bool:
     try:
         with httpx.Client(timeout=timeout, transport=transport) as c:
@@ -163,8 +167,9 @@ def _datum(s: str) -> date | None:
 
 def ordne_ein(text: str, dateiname: str, arten: list[str], absender_bekannt: list[str],
               url: str, timeout: float = 300, transport=None, hinweise: dict | None = None,
-              zweiter_blick: dict | None = None) -> Einordnung:
-    """zweiter_blick: {"gruende": [...], "beispiele": [(absender, art, titel), ...]} für die genauere zweite Runde."""
+              zweiter_blick: dict | None = None, schluessel: str = "") -> Einordnung:
+    """zweiter_blick: {"gruende": [...], "beispiele": [(absender, art, titel), ...]} für die genauere zweite Runde.
+    schluessel: nur für den GPU-PC (seit 2.3), die KI auf dem NAS braucht keinen."""
     body = {
         "model": "lokal",
         "messages": [
@@ -178,13 +183,16 @@ def ordne_ein(text: str, dateiname: str, arten: list[str], absender_bekannt: lis
         "response_format": {"type": "json_schema",
                             "json_schema": {"name": "einordnung", "strict": True, "schema": _schema(arten)}},
     }
+    kopf = {"Authorization": f"Bearer {schluessel}"} if schluessel else {}
     try:
         with httpx.Client(timeout=timeout, transport=transport) as c:
-            r = c.post(url.rstrip("/") + "/v1/chat/completions", json=body)
+            r = c.post(url.rstrip("/") + "/v1/chat/completions", json=body, headers=kopf)
     except httpx.HTTPError as e:
         raise KiNichtErreichbar(f"KI nicht erreichbar ({type(e).__name__})") from None
     if r.status_code >= 500:
         raise KiNichtErreichbar(f"KI antwortet mit HTTP {r.status_code}")
+    if r.status_code in (401, 403):
+        raise KiAbgelehnt(f"KI lehnt den Schlüssel ab (HTTP {r.status_code})")
     if r.status_code != 200:
         raise KiFehler(f"KI antwortet mit HTTP {r.status_code}")
     try:

@@ -316,6 +316,35 @@ async function rundgang(p, url) {
   await p.bis("document.querySelector('#nz-tabs [aria-selected=true]')?.innerText.includes('Nebenkostenabrechnung')", 'Dokument-Tab der Quelle');
   pruefe(await p.js("document.querySelectorAll('#nz-tabs .nz-tab').length >= 3"), 'Fragen-Tab bleibt offen, Quelle öffnet daneben');
 
+  console.log('→ Einstellungen: KI über den GPU-PC (Fragen und Einordnen)');
+  await p.gehe(url + '/einstellungen#gpu', "!!document.querySelector('#gpu input[name=gpu_url]')", 'Karte „KI schneller über den GPU-PC“');
+  pruefe(await p.js("document.querySelector('#gpu input[name=gpu_einordnen]').checked"), 'Häkchen „Auch neue Dokumente … einordnen“ ist von Anfang an gesetzt');
+  await p.js("document.querySelector('#gpu input[name=gpu_url]').focus(), true");
+  await p.tippe('http://192.168.1.50:8093');
+  await p.js("document.querySelector('#gpu input[name=gpu_schluessel]').focus(), true");
+  await p.tippe('beispiel-schluessel-0815');
+  await p.klick('#gpu form[action="/einstellungen/gpu"] button[type=submit]', 'Adresse eingetippt und „Speichern“ angeklickt');
+  await p.bis("location.search.includes('gpu=gespeichert') && document.readyState === 'complete'", 'gespeichert');
+  const gpuText = "document.querySelector('#gpu').innerText";
+  pruefe(await p.js(`${gpuText}.includes('Fragen und das Einordnen neuer Dokumente rechnet der PC')`), 'Karte sagt: Fragen und Einordnen über den PC');
+  pruefe(await p.js(`${gpuText}.includes('bisher 0 Dokumente dort eingeordnet')`), 'Zähler „bisher 0 Dokumente“ sichtbar');
+  pruefe(await p.js(`${gpuText}.includes('Schlüssel gespeichert') && !document.documentElement.innerHTML.includes('beispiel-schluessel-0815')`), 'Schlüssel gespeichert, aber nie in der Seite');
+  const haken = await p.js(`(() => { const l = document.querySelector('#gpu label.chip-check'), i = l.querySelector('input');
+    return Math.abs(i.getBoundingClientRect().top + i.offsetHeight / 2 - (l.getBoundingClientRect().top + l.offsetHeight / 2)) < 6; })()`);
+  pruefe(haken, 'Häkchen steht in einer Zeile mit seinem Text');
+  pruefe(!(await p.js(UEBERLAUF)), 'kein waagrechter Überlauf (breit)');
+  await p.js("document.getElementById('gpu').scrollIntoView({ block: 'start' }), window.scrollBy(0, -12), true");
+  await p.foto('12-gpu-pc.png');
+  await p.groesse(390, 844, true);
+  await p.gehe(url + '/einstellungen#gpu', "!!document.querySelector('#gpu')", 'Einstellungen schmal');
+  pruefe(!(await p.js(UEBERLAUF)), 'Einstellungen ohne waagrechten Überlauf (schmal)');
+  pruefe(await p.js(`(() => { const l = document.querySelector('#gpu label.chip-check'); return l.getBoundingClientRect().right <= window.innerWidth; })()`), 'Häkchen-Zeile passt schmal in die Breite');
+  await p.groesse(BREITE);
+  await p.gehe(url + '/einstellungen#gpu', "!!document.querySelector('#gpu input[name=gpu_url]')", 'Einstellungen breit');
+  await p.js("const f = document.querySelector('#gpu input[name=gpu_url]'); f.value = ''; f.form.requestSubmit(); true");
+  await p.bis("location.search.includes('gpu=gespeichert') && document.readyState === 'complete'", 'GPU-PC wieder ausgetragen');
+  pruefe(await p.js(`${gpuText}.includes('Aus – Fragen und Einordnen rechnet die KI auf dem NAS')`), 'GPU-PC wieder aus (Demo fragt weiter die Schein-KI)');
+
   console.log('→ Handy (390 px)');
   await p.groesse(390, 844, true);
   await p.gehe(url + '/', "document.body.innerText.includes('abgelegt')", 'Übersicht schmal');

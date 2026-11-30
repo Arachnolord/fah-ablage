@@ -114,3 +114,21 @@ def test_eigene_hinweise_im_prompt():
     nutzer = merke[0]["messages"][-1]["content"]
     assert "- Haustiere: Tierarzt, Hundesteuer" in nutzer
     assert "- Versicherungen: nur Kfz" in nutzer          # eigener Hinweis schlägt den eingebauten
+
+
+def test_gpu_schluessel_als_kopf_und_abgelehnt():
+    gesehen = []
+
+    def h(req):
+        gesehen.append(req.headers.get("Authorization"))
+        if req.headers.get("Authorization") != "Bearer richtig":
+            return httpx.Response(401, json={"error": "invalid api key"})
+        return httpx.Response(200, json=_antwort(INHALT))
+    t = httpx.MockTransport(h)
+    e = ki.ordne_ein("T", "x.pdf", STANDARD_ARTEN, [], "http://pc:8093", transport=t, schluessel="richtig")
+    assert e.art == "Versicherungen"
+    with pytest.raises(ki.KiAbgelehnt):
+        ki.ordne_ein("T", "x.pdf", STANDARD_ARTEN, [], "http://pc:8093", transport=t, schluessel="falsch")
+    ki.ordne_ein("T", "x.pdf", STANDARD_ARTEN, [], "http://ki", transport=httpx.MockTransport(
+        lambda req: gesehen.append(req.headers.get("Authorization")) or httpx.Response(200, json=_antwort(INHALT))))
+    assert gesehen == ["Bearer richtig", "Bearer falsch", None]      # die NAS-KI bekommt keinen Schlüssel

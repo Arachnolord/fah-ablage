@@ -2,12 +2,15 @@
 # Erdacht und programmiert von Fabian Hammer.
 # (c) 2026 Fabian Hammer - Alle Rechte vorbehalten. Geistiges Eigentum.
 # ============================================================================
-# FAH-Ablage – schnellere „Fragen an die KI“ über einen Windows-PC mit NVIDIA-Grafikkarte (seit 2.2).
+# FAH-Ablage – schnellere „Fragen an die KI“ (seit 2.2) und schnelleres Einordnen (seit 2.3) über einen Windows-PC
+# mit NVIDIA-Grafikkarte.
 #
 # Richtet auf dem PC einen llama.cpp-Server ein, der dasselbe Sprachmodell wie die KI auf dem NAS rechnet –
 # nur auf der Grafikkarte (Sekunden statt Minuten). Nur das NAS darf ihn erreichen (Windows-Firewall), dazu ein
-# Schlüssel. Nach -SchlafNachSekunden ohne Frage gibt er den Grafikspeicher wieder frei (Spiele, andere Programme);
-# die nächste Frage lädt das Modell in wenigen Sekunden neu.
+# Schlüssel. Nach -SchlafNachSekunden ohne Arbeit gibt er den Grafikspeicher wieder frei (Spiele, andere Programme);
+# die nächste Anfrage lädt das Modell in wenigen Sekunden neu.
+# Dazu die Wache (wache.ps1, Port -Port + 1, ebenfalls nur vom NAS): Spielschutz fürs Einordnen – das NAS schickt
+# Dokumente nur, solange die Grafikkarte sonst frei ist. wache.ps1 muss neben diesem Skript liegen.
 #
 # Aufruf in einer PowerShell als Administrator, im Ordner mit diesem Skript:
 #   .\einrichten.ps1 -NasAdresse 192.168.1.20 -Build b12858 -ShaLlama <sha256> -ShaCudart <sha256>
@@ -32,6 +35,10 @@ $ProgressPreference = "SilentlyContinue"
 $Aufgabe = "FAH-Ablage KI"
 $AufgabenPfad = "\FAH\"
 $Regel = "FAH-Ablage KI"
+$WacheAufgabe = "FAH-Ablage KI Wache"
+$WacheRegel = "FAH-Ablage KI Wache"
+$WachePort = $Port + 1
+$Wache = Join-Path $Ordner "wache.ps1"
 $Server = Join-Path $Ordner "bin\llama-server.exe"
 $Modell = Join-Path $Ordner "modelle\qwen3-4b.gguf"
 $Schluessel = Join-Path $Ordner "schluessel.txt"
@@ -45,13 +52,22 @@ function Aufgabe-Stoppen {
   Get-Process llama-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Server } | Stop-Process -Force
   Start-Sleep -Seconds 1
 }
+function Wache-Stoppen {
+  Schtasks @("/End", "/TN", "$AufgabenPfad$WacheAufgabe")
+  Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like "*-File*$Wache*" -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Start-Sleep -Seconds 1
+}
 
 if ($Entfernen) {
+  Wache-Stoppen
+  Schtasks @("/Delete", "/TN", "$AufgabenPfad$WacheAufgabe", "/F")
+  Remove-NetFirewallRule -DisplayName $WacheRegel -ErrorAction SilentlyContinue
   Aufgabe-Stoppen
   Schtasks @("/Delete", "/TN", "$AufgabenPfad$Aufgabe", "/F")
   Remove-NetFirewallRule -DisplayName $Regel -ErrorAction SilentlyContinue
   if (Test-Path $Ordner) { Remove-Item -Recurse -Force $Ordner }
-  "Entfernt: Aufgabe, Firewall-Regel und $Ordner."
+  "Entfernt: Aufgaben, Firewall-Regeln und $Ordner."
   return
 }
 if (-not $NasAdresse) { throw "-NasAdresse fehlt (Adresse des NAS, auf dem die FAH-Ablage läuft)." }
@@ -98,6 +114,10 @@ if (-not (Test-Path $Schluessel)) {
 Remove-NetFirewallRule -DisplayName $Regel -ErrorAction SilentlyContinue
 New-NetFirewallRule -DisplayName $Regel -Description "FAH-Ablage: Fragen an die KI vom NAS ($NasAdresse)" -Direction Inbound `
   -Action Allow -Protocol TCP -LocalPort $Port -RemoteAddress $NasAdresse -Program $Server -Profile Any | Out-Null
+# Die Wache lauscht über http.sys (Prozess „System“) – daher ohne Programm-Filter, nur Port und NAS-Adresse.
+Remove-NetFirewallRule -DisplayName $WacheRegel -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName $WacheRegel -Description "FAH-Ablage: Spielschutz fürs Einordnen, nur vom NAS ($NasAdresse)" `
+  -Direction Inbound -Action Allow -Protocol TCP -LocalPort $WachePort -RemoteAddress $NasAdresse -Profile Any | Out-Null
 
 # 4. Aufgabe: startet mit Windows (vor jeder Anmeldung), unsichtbar, startet nach Absturz neu, ohne Zeitlimit
 $argumente = @(
@@ -117,11 +137,33 @@ Register-ScheduledTask -TaskPath $AufgabenPfad -TaskName $Aufgabe -Action $aktio
   -Settings $regeln -Description "FAH-Ablage: Sprachmodell auf der Grafikkarte für Fragen an die KI" -Force | Out-Null
 Schtasks @("/Run", "/TN", "$AufgabenPfad$Aufgabe")
 
+# 4b. Wache (Spielschutz fürs Einordnen): dieselben Regeln, eigene Aufgabe
+$quelleWache = Join-Path $PSScriptRoot "wache.ps1"
+if (-not (Test-Path $quelleWache) -and -not (Test-Path $Wache)) { throw "wache.ps1 fehlt – gehört neben einrichten.ps1." }
+Wache-Stoppen
+if ((Test-Path $quelleWache) -and ((Resolve-Path $quelleWache).Path -ne (Join-Path (Resolve-Path $Ordner).Path "wache.ps1"))) {
+  Copy-Item -Force $quelleWache $Wache
+}
+$wacheArgumente = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Wache`" " +
+  "-Port $WachePort -Schluessel `"$Schluessel`""
+$wacheAktion = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+  -Argument $wacheArgumente -WorkingDirectory $Ordner
+Register-ScheduledTask -TaskPath $AufgabenPfad -TaskName $WacheAufgabe -Action $wacheAktion -Trigger $ausloeser -Principal $wer `
+  -Settings $regeln -Description "FAH-Ablage: Spielschutz – meldet dem NAS, ob die Grafikkarte frei ist" -Force | Out-Null
+Schtasks @("/Run", "/TN", "$AufgabenPfad$WacheAufgabe")
+
 # 5. Warten, bis er antwortet
 $ok = $false
 for ($i = 0; $i -lt 60; $i++) {
   try { if ((Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "http://127.0.0.1:$Port/health").StatusCode -eq 200) { $ok = $true; break } } catch { }
   Start-Sleep -Seconds 1
 }
-if ($ok) { "Bereit: Port $Port, nur von $NasAdresse erreichbar, Grafikspeicher frei nach $SchlafNachSekunden s ohne Frage." }
-else { throw "Der Server meldet sich nicht auf Port $Port – Aufgabenplanung → FAH → $Aufgabe ansehen." }
+if (-not $ok) { throw "Der Server meldet sich nicht auf Port $Port – Aufgabenplanung → FAH → $Aufgabe ansehen." }
+$wacheOk = $false
+$kopf = @{ Authorization = "Bearer " + (Get-Content -Raw $Schluessel).Trim() }
+for ($i = 0; $i -lt 30; $i++) {
+  try { if ((Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Headers $kopf "http://127.0.0.1:$WachePort/frei").StatusCode -eq 200) { $wacheOk = $true; break } } catch { }
+  Start-Sleep -Seconds 1
+}
+if (-not $wacheOk) { throw "Die Wache meldet sich nicht auf Port $WachePort – Aufgabenplanung → FAH → $WacheAufgabe ansehen." }
+"Bereit: KI auf Port $Port, Spielschutz auf Port $WachePort, nur von $NasAdresse erreichbar, Grafikspeicher frei nach $SchlafNachSekunden s ohne Arbeit."

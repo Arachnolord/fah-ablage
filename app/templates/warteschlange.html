@@ -4,8 +4,8 @@
 <section class="karte">
   <h1>Warteschlange</h1>
   <p>{% if gesamt %}{{ gesamt }} {{ 'Datei wartet' if gesamt == 1 else 'Dateien warten' }} aufs Einlesen{% if gesamt > auftraege|length %}, die nächsten {{ auftraege|length }} stehen unten{% endif %}.{% else %}Nichts zu tun – alles abgelegt.{% endif %}
-  {% if lauf.aktuell and lauf.aktuell.quelle == 'blick' %}Gerade: zweiter Blick auf ein unsicheres Dokument.{% elif lauf.ki_pause %}Die KI startet gerade – es geht gleich weiter.{% endif %}</p>
-  <p class="hinweis">ⓘ Reihenfolge wie unten: Eingang und Uploads kommen immer vor dem Import, damit Neues nicht stundenlang wartet. Etwa eine Minute pro Dokument.</p>
+  {% if lauf.aktuell and lauf.aktuell.quelle == 'blick' %}Gerade: zweiter Blick auf ein unsicheres Dokument{% if lauf.aktuell.rechner == 'gpu' %} (auf dem GPU-PC){% endif %}.{% elif lauf.ki_pause %}Die KI startet gerade – es geht gleich weiter.{% elif lauf.aktuell and lauf.aktuell.rechner == 'gpu' %}Gerade ordnet der GPU-PC ein.{% endif %}</p>
+  <p class="hinweis">ⓘ Reihenfolge wie unten: Eingang und Uploads kommen immer vor dem Import, damit Neues nicht stundenlang wartet. Etwa eine Minute pro Dokument{% if lauf.ki_rechner == 'gpu' %}, auf dem GPU-PC nur Sekunden{% endif %}.</p>
   {% for i in importe %}
   <form method="post" action="/warteschlange/import-abbrechen" class="zeile-knopf"
         data-bestaetigen="Die {{ i.n }} noch wartenden Dateien aus „{{ i.anzeige }}“ aus der Warteschlange nehmen? Schon Abgelegtes bleibt, die Originale auch.">
