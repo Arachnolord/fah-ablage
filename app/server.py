@@ -635,7 +635,9 @@ def erstelle_app(db: Db | None = None, worker: Worker | None = None, start_worke
         if r is None:
             return einstellungen_seite(request, gpu_meldung=(False, "Noch keine Adresse eingetragen."))
         ok, text = fragen.gpu_pruefen(r)
-        wache = gpu.wache_meldung(gpu.wache_fragen(r)) if ok and e["gpu_einordnen"] else None
+        w = gpu.wache_fragen(r) if ok and e["gpu_einordnen"] else None
+        wache = gpu.wache_meldung(w) if ok and e["gpu_einordnen"] else None
+        log.info("gpu_pruefen ki=%d einordnen=%d %s", int(ok), int(bool(e["gpu_einordnen"])), gpu.wache_logzeile(w))
         return einstellungen_seite(request, gpu_meldung=(ok, text), wache_meldung=wache)
 
     @app.post("/einstellungen")

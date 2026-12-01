@@ -235,6 +235,20 @@ async function praxistest(p, url, basis) {
   await p.gehe(url + '/', "!!document.querySelector('a.kachel[href=\"/notizen#fragen\"]')", 'Übersicht');
   const fragenNachher = await p.js(KACHEL_FRAGEN);
   pruefe(fragenNachher === fragenVorher + 1, `Kachel „Fragen an die KI“ zählt ${fragenVorher} → ${fragenNachher}`);
+
+  // Praxistest „Einordnen über den GPU-PC“, Schritt 1: eine Datei auf „Dokumente ablegen“ ziehen – echtes Ziehen &
+  // Ablegen über das DevTools-Protokoll (wie aus dem Finder). Die Demo hat keinen Arbeiter: geprüft wird, dass die
+  // Datei angenommen wird und im Eingang liegt (eingeordnet wird sie dort nicht).
+  console.log('→ Praxistest Einordnen 1: Datei auf „Dokumente ablegen“ ziehen');
+  const datei = path.join(basis, 'Probe Stromrechnung.pdf');
+  await writeFile(datei, '%PDF-1.4\n% erfundener Brief an Max Mustermann, Musterstadt\n%%EOF\n');
+  const r = await p.js("(() => { const b = document.getElementById('ablagezone').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()");
+  const ziehen = { items: [], files: [datei], dragOperationsMask: 1 };
+  for (const type of ['dragEnter', 'dragOver', 'drop']) await p.s('Input.dispatchDragEvent', { type, x: r.x, y: r.y, data: ziehen });
+  await p.bis("/angenommen|fehlgeschlagen/.test(document.getElementById('uploadstatus').innerText)", 'Rückmeldung nach dem Ablegen');
+  const status = await p.js("document.getElementById('uploadstatus').innerText");
+  pruefe(status.startsWith('1 Datei angenommen'), `Rückmeldung: „${status}“`);
+  pruefe(readdirSync(path.join(basis, 'eingang')).some(n => n.startsWith('Probe Stromrechnung')), 'die Datei liegt im Eingang');
 }
 
 async function rundgang(p, url) {

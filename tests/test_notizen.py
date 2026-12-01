@@ -588,7 +588,7 @@ def test_web_frage_gpu_und_rueckfall_aufs_nas(web, monkeypatch):
     assert gefragt == ["nas"] and z[0]["rechner"] == "nas" and not any("wechsel" in x for x in z)
 
 
-def test_web_gpu_einstellungen(web, monkeypatch):
+def test_web_gpu_einstellungen(web, monkeypatch, caplog):
     c = web["c"]
     assert "Aus – Fragen und Einordnen rechnet die KI auf dem NAS" in c.get("/einstellungen").text
     assert config.lade_einstellungen()["gpu_einordnen"] is True             # Standard: an (wirkt erst mit Adresse)
@@ -618,9 +618,20 @@ def test_web_gpu_einstellungen(web, monkeypatch):
     c.post("/einstellungen/gpu", data={"gpu_url": "http://192.168.1.51:8093", "gpu_einordnen": "1"}, headers=ORIGIN)
     e = config.lade_einstellungen()
     assert e["gpu_einordnen"] is True and e["gpu_ki_schluessel"] == "geheim-schluessel"
-    seite = c.post("/einstellungen/gpu/pruefen", headers=ORIGIN).text
+    with caplog.at_level("INFO", logger="ablage"):
+        seite = c.post("/einstellungen/gpu/pruefen", headers=ORIGIN).text
     assert "belegt (73 % ausgelastet)" in seite and wache == ["http://192.168.1.51:8093"]
     assert "Fragen und das Einordnen neuer Dokumente rechnet der PC" in seite and "bisher 0 Dokumente" in seite
+    assert "auf dem NAS, weil" not in seite
+    assert any(r.getMessage().startswith("gpu_pruefen ki=1 einordnen=1 wache=belegt grund=- auslastung=73")
+               for r in caplog.records)
+    # Dokumente, die das NAS statt des PCs eingeordnet hat (PC aus oder belegt), stehen mit in der Karte
+    web["db"].zaehle("einordnen_gpu")
+    web["db"].zaehle("einordnen_nas")
+    web["db"].zaehle("einordnen_nas")
+    seite = c.get("/einstellungen").text
+    assert "bisher 1 Dokument dort eingeordnet, 2 auf dem NAS, weil der PC aus oder belegt war" in seite
+    assert "Spiel-Stream zum Fernseher" in seite
     assert 'name="gpu_einordnen" value="1" checked' in seite
     # Adresse leer = aus, Schlüssel weg
     c.post("/einstellungen/gpu", data={"gpu_url": ""}, headers=ORIGIN)

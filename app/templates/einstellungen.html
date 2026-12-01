@@ -79,7 +79,7 @@
   <h2>KI schneller über den GPU-PC</h2>
   {% if gpu_meldung %}<div class="meldung {{ 'ok' if gpu_meldung[0] else 'fehler' }}">{{ gpu_meldung[1] }}</div>{% endif %}
   {% if wache_meldung %}<div class="meldung {{ 'ok' if wache_meldung[0] else 'fehler' }}">{{ wache_meldung[1] }}</div>{% endif %}
-  <p>{% if e.gpu_ki_url %}Eingetragen: <code>{{ e.gpu_ki_url }}</code>{% if e.gpu_ki_schluessel %}, Schlüssel gespeichert{% else %}, <strong>ohne Schlüssel</strong>{% endif %}. Fragen{% if e.gpu_einordnen %} und das Einordnen neuer Dokumente{% endif %} rechnet der PC, solange er an ist{% if e.gpu_einordnen %} – bisher {{ lauf.gpu_eingeordnet }} {{ 'Dokument' if lauf.gpu_eingeordnet == 1 else 'Dokumente' }} dort eingeordnet{% endif %}.{% else %}Aus – Fragen und Einordnen rechnet die KI auf dem NAS.{% endif %}</p>
+  <p>{% if e.gpu_ki_url %}Eingetragen: <code>{{ e.gpu_ki_url }}</code>{% if e.gpu_ki_schluessel %}, Schlüssel gespeichert{% else %}, <strong>ohne Schlüssel</strong>{% endif %}. Fragen{% if e.gpu_einordnen %} und das Einordnen neuer Dokumente{% endif %} rechnet der PC, solange er an ist{% if e.gpu_einordnen %} – bisher {{ lauf.gpu_eingeordnet }} {{ 'Dokument' if lauf.gpu_eingeordnet == 1 else 'Dokumente' }} dort eingeordnet{% if lauf.nas_statt_gpu %}, {{ lauf.nas_statt_gpu }} auf dem NAS, weil der PC aus oder belegt war{% endif %}{% endif %}.{% else %}Aus – Fragen und Einordnen rechnet die KI auf dem NAS.{% endif %}</p>
   <form method="post" action="/einstellungen/gpu" class="formular">
     <label>Adresse des GPU-PCs
       <input type="text" name="gpu_url" value="{{ e.gpu_ki_url }}" placeholder="http://192.168.1.50:8093" autocomplete="off" spellcheck="false">
@@ -90,7 +90,7 @@
     </label>
     <p class="hinweis">ⓘ Steht auf dem PC in der Datei <code>schluessel.txt</code> im Ordner des Dienstes. Ohne den richtigen Schlüssel antwortet der PC nicht.</p>
     <label class="chip-check"><input type="checkbox" name="gpu_einordnen" value="1" {% if e.gpu_einordnen %}checked{% endif %}> Auch neue Dokumente über den GPU-PC einordnen</label>
-    <p class="hinweis">ⓘ Dann ordnet der PC jedes Dokument in wenigen Sekunden ein statt in Minuten, und das NAS hat mehr Luft für anderes. Mit Spielschutz: Nur wenn die Grafikkarte gerade frei ist – kein Spiel, kein anderes KI-Programm wie FAH-Musik. Sonst und wenn der PC aus ist, ordnet wie bisher das NAS ein; liegen gebliebene Dokumente gibt es dadurch nicht. Solange der PC einordnet, bleibt das Sprachmodell im Grafikspeicher und wird 3 Minuten nach dem letzten Dokument frei.</p>
+    <p class="hinweis">ⓘ Dann ordnet der PC jedes Dokument in wenigen Sekunden ein statt in Minuten, und das NAS hat mehr Luft für anderes. Mit Spielschutz: Nur wenn die Grafikkarte gerade frei ist – kein Spiel-Stream zum Fernseher, kein Steam-Spiel, kein anderes Programm, das sie nennenswert nutzt (auch leichte Spiele, ab 10 %), und kein anderes KI-Programm wie FAH-Musik. Sonst und wenn der PC aus ist, ordnet wie bisher das NAS ein; liegen gebliebene Dokumente gibt es dadurch nicht. Solange der PC einordnet, bleibt das Sprachmodell im Grafikspeicher und wird 3 Minuten nach dem letzten Dokument frei.</p>
     <button type="submit">Speichern</button>
   </form>
   {% if e.gpu_ki_url %}

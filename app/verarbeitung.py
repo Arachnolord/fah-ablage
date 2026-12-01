@@ -278,6 +278,7 @@ class Worker:
             "ki_pause": self._pause_bis > self.uhr(),
             "ki_rechner": self._ki_rechner,
             "gpu_eingeordnet": self.db.zaehler("einordnen_gpu"),
+            "nas_statt_gpu": self.db.zaehler("einordnen_nas"),
             "warteschlange": self.db.anzahl(),
             "import_offen": self.db.anzahl("import"),
             "import_gesamt": self.db.zaehler("import_gesamt"),
@@ -314,6 +315,8 @@ class Worker:
             self._aktuell["rechner"] = "nas"
         erg = self.ki_fn(text, dateiname, arten, absender, self.ki_url, **kw)
         self._ki_rechner = "nas"
+        if self.gpu_wahl.eingerichtet():          # PC eingetragen, aber aus, belegt (Spiel/Stream) oder ausgefallen
+            self.db.zaehle("einordnen_nas")
         return erg
 
     # ── Ein Dokument ─────────────────────────────────────────────────────

@@ -65,6 +65,33 @@ def test_wache_meldung():
     assert "frei (8 %" in gpu.wache_meldung({"frei": True, "auslastung": 8, "frei_mib": 9000})[1]
 
 
+NEUE_WACHE = {"frei": False, "grund": "stream,programm,kaputt", "auslastung": 12, "frei_mib": 9000, "gesamt": 12,
+              "eigen": 0, "stream": 1, "steam": 0, "programm": "Roblox<Player>", "programm_last": 14}
+
+
+def test_wache_ab_2_3_1_nennt_gruende_und_einzelwerte():
+    w = gpu.wache_fragen(fragen.gpu_rechner(GPU), transport=_wache(NEUE_WACHE))
+    assert w["gruende"] == ["stream", "programm"]          # unbekannte Stichwörter fallen weg
+    assert w["programm"] == "RobloxPlayer" and w["programm_last"] == 14 and w["stream"] == 1 and w["steam"] == 0
+    ok, text = gpu.wache_meldung(w)
+    assert ok and "belegt: ein Spiel-Stream läuft" in text and "„RobloxPlayer“ nutzt sie zu 14 %" in text and "NAS" in text
+    frei = gpu.wache_fragen(fragen.gpu_rechner(GPU), transport=_wache(
+        {**NEUE_WACHE, "frei": True, "grund": "", "stream": 0, "programm": "", "programm_last": 0, "auslastung": 8}))
+    assert frei["gruende"] == [] and "frei (8 % ausgelastet), kein Spiel und kein Stream erkannt" in gpu.wache_meldung(frei)[1]
+    steam = {**NEUE_WACHE, "grund": "steam,auslastung,speicher", "auslastung": 40, "frei_mib": 2100}
+    text = gpu.wache_meldung(gpu.wache_fragen(fragen.gpu_rechner(GPU), transport=_wache(steam)))[1]
+    assert "ein Steam-Spiel läuft" in text and "zu 40 % ausgelastet" in text and "nur 2100 MB Grafikspeicher frei" in text
+
+
+def test_wache_logzeile_nur_zahlen_und_stichwoerter():
+    w = gpu.wache_fragen(fragen.gpu_rechner(GPU), transport=_wache(NEUE_WACHE))
+    zeile = gpu.wache_logzeile(w)
+    assert zeile == "wache=belegt grund=stream,programm auslastung=12 frei_mib=9000 stream=1 steam=0 programm_last=14"
+    assert "Roblox" not in zeile
+    assert gpu.wache_logzeile(None) == "wache=-"
+    assert gpu.wache_logzeile({"frei": True, "auslastung": 8, "frei_mib": 9000}).startswith("wache=frei grund=- auslastung=8")
+
+
 # ── Wahl ─────────────────────────────────────────────────────────────────
 class Pc:
     def __init__(self, an=True, frei=True):
@@ -108,6 +135,33 @@ def test_wahl_merkt_sich_das_ergebnis_eine_weile():
     assert w.rechner() is not None and pc.wache_n == 3
 
 
+def test_wahl_schreibt_entscheidung_ins_log_nur_bei_aenderung(caplog):
+    uhr, pc = Uhr(), Pc()
+    w = _wahl(GPU, pc, uhr)
+    with caplog.at_level("INFO", logger="ablage"):
+        w.rechner()
+        uhr.t += gpu.GILT_FREI + 1
+        w.rechner()                                     # gleiche Entscheidung: keine neue Zeile
+        uhr.t += gpu.GILT_FREI + 1
+        pc.frei = False
+        w.rechner()
+        uhr.t += gpu.GILT_BELEGT + 1
+        pc.an = False
+        w.rechner()
+    zeilen = [r.getMessage() for r in caplog.records if r.getMessage().startswith("gpu_wahl")]
+    assert zeilen == ["gpu_wahl rechner=gpu ki=1 wache=frei grund=- auslastung=5 frei_mib=9000 stream=- steam=0 programm_last=-",
+                      "gpu_wahl rechner=nas ki=1 wache=belegt grund=- auslastung=5 frei_mib=9000 stream=- steam=0 programm_last=-",
+                      "gpu_wahl rechner=nas ki=0 wache=-"]
+    assert pc.wache_n == 3                              # PC aus → Wache gar nicht erst fragen
+
+
+def test_eingerichtet_heisst_adresse_und_haekchen():
+    uhr = Uhr()
+    assert _wahl(GPU, Pc(an=False), uhr).eingerichtet()
+    assert not _wahl({**GPU, "gpu_einordnen": False}, Pc(), uhr).eingerichtet()
+    assert not _wahl({}, Pc(), uhr).eingerichtet()
+
+
 def test_wahl_nach_ausfall_ruhe_und_neue_adresse_fragt_sofort():
     uhr, pc = Uhr(), Pc()
     e = dict(GPU)
@@ -127,6 +181,9 @@ class FesteWahl:
 
     def rechner(self):
         return None if self.ausfaelle else self.r
+
+    def eingerichtet(self):
+        return self.r is not None
 
     def ausfall(self):
         self.ausfaelle += 1
@@ -200,7 +257,7 @@ def test_arbeiter_faellt_sofort_aufs_nas_zurueck(umgebung, fehler):
     assert kf.aufrufe[1]["schluessel"] == "" and wahl.ausfaelle == 1
     assert u["db"].zahlen()["abgelegt"] == 1
     st = w.status()
-    assert st["ki_rechner"] == "nas" and st["gpu_eingeordnet"] == 0
+    assert st["ki_rechner"] == "nas" and st["gpu_eingeordnet"] == 0 and st["nas_statt_gpu"] == 1
 
 
 def test_unbrauchbare_gpu_antwort_zaehlt_als_versuch_wie_bisher(umgebung):
@@ -248,3 +305,4 @@ def test_standard_wahl_ohne_gpu_eintrag_fragt_niemanden(umgebung):
                ki_url="http://nas-ki:8080", uhr=u["uhr"], heute=lambda: date(2026, 11, 12), ki_ok_fn=lambda: True)
     _ein_dokument(w, u)
     assert w.schritt() is True and kf.aufrufe[0]["url"] == "http://nas-ki:8080"
+    assert w.status()["nas_statt_gpu"] == 0           # kein GPU-PC eingetragen: kein „statt“

@@ -57,8 +57,8 @@ Dokumenten – jede Aussage mit Quelle [Q…], ein Klick öffnet sie. (Im Bild a
 ![KI schneller über den GPU-PC](docs/screenshots/12-gpu-pc.png)
 
 Einstellungen → „KI schneller über den GPU-PC“ (seit 2.3): Adresse und Schlüssel des PCs, darunter das Häkchen „Auch
-neue Dokumente über den GPU-PC einordnen“ mit Spielschutz und der Zähler, wie viele Dokumente der PC schon eingeordnet
-hat. (Erfundene Adresse aus der Demo.)
+neue Dokumente über den GPU-PC einordnen“ mit Spielschutz (Stream, Steam-Spiel, andere Programme auf der Grafikkarte,
+Auslastung) und der Zähler, wie viele Dokumente der PC schon eingeordnet hat. (Erfundene Adresse aus der Demo.)
 
 <img src="docs/screenshots/6-handy.png" alt="Übersicht auf dem Handy" width="260"> <img src="docs/screenshots/11-fragen-handy.png" alt="Fragen auf dem Handy" width="260">
 
@@ -94,9 +94,14 @@ Fragen an die KI.
 - **Auch das Einordnen über den GPU-PC (seit 2.3, abschaltbar):** Neue Dokumente, Importe und der zweite Blick laufen
   dann in Sekunden statt Minuten über den PC – aber nur mit **Spielschutz**: Die Wache auf dem PC
   (`tools/gpu-pc/wache.ps1`, richtet `einrichten.ps1` mit ein, Port der KI + 1, nur für das NAS, derselbe Schlüssel)
-  misst die Auslastung der Grafikkarte (3 Proben); ab 25 % oder unter 3 GB freiem Grafikspeicher gilt sie als belegt –
-  Spiel, FAH-Musik oder anderes. Dann, wenn der PC aus ist oder die Wache nicht antwortet, ordnet wie bisher das NAS ein.
-  Fällt der PC mitten im Einordnen aus, rechnet das NAS dasselbe Dokument sofort, der PC hat dann 5 Minuten Ruhe.
+  meldet die Grafikkarte als belegt, sobald ein Spiel-Stream läuft (Apollo/Moonlight, Encoder-Sitzungen), Steam ein
+  laufendes Spiel meldet, ein anderes Programm sie zu mindestens 10 % nutzt (so zählen auch leichte Spiele) oder sie ohne
+  den eigenen KI-Dienst zu 25 % ausgelastet ist bzw. unter 3 GB frei hat (z. B. FAH-Musik; seit 2.3.1, vorher nur
+  Auslastung). Dann, wenn der PC aus ist oder die Wache nicht antwortet, ordnet wie bisher das NAS ein. Fällt der PC
+  mitten im Einordnen aus, rechnet das NAS dasselbe Dokument sofort, der PC hat dann 5 Minuten Ruhe. Nachprüfbar: Die
+  Wache schreibt auf dem PC `wache.log` (je Anfrage und jede Minute eine Zeile mit Zahlen und dem Programm mit der
+  meisten Grafiklast), die App eine Zeile `gpu_wahl …` je Entscheidung; die Karte zählt Dokumente auf dem PC und auf dem
+  NAS, weil der PC aus oder belegt war.
 - **Übersicht:** Dateien hineinziehen oder antippen, Kacheln für „in Arbeit“, „abgelegt“, „unsicher“, Import.
 - **Suche:** Volltext, Art, Absender, Zeitraum, Jahr-Schnellwahl, nur unsichere, Papierkorb.
 - **Dokument:** Öffnen/Herunterladen, Art/Absender/Datum/Titel korrigieren → Datei wandert mit,
