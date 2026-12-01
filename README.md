@@ -91,6 +91,9 @@ Fragen an die KI.
   vor dem ersten Wort aus, rechnet wie bisher das NAS. Die Ausschnitte gehen dafür im Heimnetz an den PC, nie ins
   Internet. Einrichtung auf dem PC: `tools/gpu-pc/einrichten.ps1` (llama.cpp für Windows mit CUDA, Aufgabe beim
   Systemstart, Firewall nur für das NAS, Schlüssel; gibt den Grafikspeicher 3 Minuten nach der letzten Arbeit frei).
+  Dienst und Wache starten 30 s nach dem Hochfahren ohne Anmeldung, und Windows prüft jede Minute, ob sie noch laufen –
+  nach einem Absturz sind sie spätestens nach etwa einer Minute wieder da (seit 2.3.2; dafür `einrichten.ps1` aus der
+  Release-ZIP einmal neu ausführen).
 - **Auch das Einordnen über den GPU-PC (seit 2.3, abschaltbar):** Neue Dokumente, Importe und der zweite Blick laufen
   dann in Sekunden statt Minuten über den PC – aber nur mit **Spielschutz**: Die Wache auf dem PC
   (`tools/gpu-pc/wache.ps1`, richtet `einrichten.ps1` mit ein, Port der KI + 1, nur für das NAS, derselbe Schlüssel)

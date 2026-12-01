@@ -11,6 +11,9 @@
 # die nächste Anfrage lädt das Modell in wenigen Sekunden neu.
 # Dazu die Wache (wache.ps1, Port -Port + 1, ebenfalls nur vom NAS): Spielschutz fürs Einordnen – das NAS schickt
 # Dokumente nur, solange die Grafikkarte sonst frei ist. wache.ps1 muss neben diesem Skript liegen.
+# Beide starten 30 s nach dem Hochfahren (ohne Anmeldung) und werden außerdem jede Minute geprüft: Läuft einer nicht
+# mehr, startet Windows ihn neu (seit 2.3.2 – „Bei Fehler neu starten“ der Aufgabenplanung greift nicht, wenn das
+# Programm selbst endet, gemessen 01.12.2026).
 #
 # Aufruf in einer PowerShell als Administrator, im Ordner mit diesem Skript:
 #   .\einrichten.ps1 -NasAdresse 192.168.1.20 -Build b12858 -ShaLlama <sha256> -ShaCudart <sha256>
@@ -47,12 +50,16 @@ $Schluessel = Join-Path $Ordner "schluessel.txt"
 # PowerShell nicht lesen kann („Das System kann die angegebene Datei nicht finden“).
 function Schtasks([string[]]$a) { $alt = $ErrorActionPreference; $ErrorActionPreference = "Continue"
   & schtasks.exe @a 2>&1 | Out-Null; $ErrorActionPreference = $alt }
+# Erst abschalten, dann beenden: sonst startet die minütliche Prüfung (s. u.) den Dienst gleich wieder, mitten ins
+# Austauschen von bin\ oder ins Entfernen. Register-ScheduledTask -Force legt die Aufgabe danach wieder eingeschaltet an.
 function Aufgabe-Stoppen {
+  Schtasks @("/Change", "/TN", "$AufgabenPfad$Aufgabe", "/DISABLE")
   Schtasks @("/End", "/TN", "$AufgabenPfad$Aufgabe")
   Get-Process llama-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Server } | Stop-Process -Force
   Start-Sleep -Seconds 1
 }
 function Wache-Stoppen {
+  Schtasks @("/Change", "/TN", "$AufgabenPfad$WacheAufgabe", "/DISABLE")
   Schtasks @("/End", "/TN", "$AufgabenPfad$WacheAufgabe")
   Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like "*-File*$Wache*" -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -119,7 +126,12 @@ Remove-NetFirewallRule -DisplayName $WacheRegel -ErrorAction SilentlyContinue
 New-NetFirewallRule -DisplayName $WacheRegel -Description "FAH-Ablage: Spielschutz fürs Einordnen, nur vom NAS ($NasAdresse)" `
   -Direction Inbound -Action Allow -Protocol TCP -LocalPort $WachePort -RemoteAddress $NasAdresse -Profile Any | Out-Null
 
-# 4. Aufgabe: startet mit Windows (vor jeder Anmeldung), unsichtbar, startet nach Absturz neu, ohne Zeitlimit
+# 4. Aufgabe: startet mit Windows (vor jeder Anmeldung), unsichtbar, ohne Zeitlimit; 30 s Abstand zum Hochfahren
+#    (Grafiktreiber und Netz sind dann sicher da). Dazu ein Minutentakt ab jetzt ohne Ende – läuft der Dienst noch,
+#    verwirft Windows den Start (IgnoreNew), sonst startet er neu. So kommt er auch nach einem Absturz oder einem zu
+#    frühen Start von selbst wieder. Gemessen 01.12.2026: „-RestartCount“ greift nur, wenn Windows das Programm nicht
+#    starten kann, und eine Wiederholung am Systemstart-Auslöser erst nach dem nächsten Hochfahren – daher ein eigener
+#    Zeit-Auslöser, der sofort und nach jedem Neustart weiterläuft.
 $argumente = @(
   "-m", "`"$Modell`"", "--host", "0.0.0.0", "--port", "$Port",
   "--ctx-size", "$KontextToken", "--parallel", "1", "--n-gpu-layers", "999", "--flash-attn", "on",
@@ -128,7 +140,11 @@ $argumente = @(
 ) -join " "
 Aufgabe-Stoppen
 $aktion = New-ScheduledTaskAction -Execute $Server -Argument $argumente -WorkingDirectory $Ordner
-$ausloeser = New-ScheduledTaskTrigger -AtStartup
+$beimStart = New-ScheduledTaskTrigger -AtStartup
+$beimStart.Delay = "PT30S"
+$takt = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
+$takt.Repetition.StopAtDurationEnd = $false          # ohne -RepetitionDuration: ohne Ende; nie den Dienst beenden
+$ausloeser = @($beimStart, $takt)
 $wer = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
 $regeln = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 `
   -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
